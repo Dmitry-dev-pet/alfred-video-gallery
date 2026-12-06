@@ -12,7 +12,7 @@ async function resumeTests(assert,appSource,impl){
   const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
   function mount({store=storage,denyRoot=false,denyLast=false}={}){
     class Element{
-      constructor(){this.children=[];this.handlers={};this.textContent="";this.value="";this.checked=false;this.hidden=false;}
+      constructor(){this.dataset={};this.children=[];this.handlers={};this.textContent="";this.value="";this.checked=false;this.hidden=false;}
       addEventListener(name,fn){this.handlers[name]=fn;}
       click(){return this.handlers.click?.();}
       replaceChildren(...children){this.children=children;}

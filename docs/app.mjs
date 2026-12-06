@@ -102,14 +102,17 @@ window.addEventListener("pagehide",()=>reset("",true));
 function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
 function render(){
+  const focused=Array.from($("items").children).find(b=>b===document.activeElement);
+  const focusId=focused?.dataset?.fileId;
   const visible=visibleItems();$("items").replaceChildren();$("itemCount").textContent=visible.length+" of "+items.length+" items";
   $("thumbnails").disabled=!!coverAbort||thumbnailBatch(visible,covers,failedCovers).length===0;
   for(const f of visible){
-    const type=category(f),b=el("button");b.type="button";b.className="tile "+type;
+    const type=category(f),b=el("button");b.type="button";b.className="tile "+type;b.dataset.fileId=f.id;
     const symbol=el("span",({folder:"▰",video:"▶",audio:"♫",img:"▧",document:"□"})[type]);symbol.className="symbol";symbol.setAttribute("aria-hidden","true");
     if(covers.has(f.id)){const img=el("img");img.src=covers.get(f.id);img.alt="";symbol.textContent="";symbol.append(img);}
     b.append(symbol,el("strong",f.name||"Untitled"),el("span",describe(f)));
     b.addEventListener("click",()=>{if(f.mimeType===folder)navigate([...trail,f]);else show(f);});$("items").append(b);
+    if(focusId&&f.id===focusId)b.focus({preventScroll:true});
   }if(!visible.length){const empty=el("p",items.length?"No matching items. Try another filter.":"This folder is empty or contains no visible files.");empty.className="empty";$("items").append(empty);}
 }
 function breadcrumbs(){

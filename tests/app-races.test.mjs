@@ -6,9 +6,10 @@ import * as ui from "../docs/gallery-ui.mjs";
 import * as project from "../docs/project-ui.mjs";
 async function runAppRaceTests(assert,appSource,impl){
   class Element{
-    constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.textContent="";this.value="";this.hidden=false;}
+    constructor(tag){this.tagName=tag;this.dataset={};this.children=[];this.handlers={};this.textContent="";this.value="";this.hidden=false;}
     addEventListener(name,fn){this.handlers[name]=fn;}
     click(){return this.handlers.click?.();}
+    focus(){document.activeElement=this;}
     replaceChildren(...children){this.children=children;}
     append(...children){this.children.push(...children);}
     querySelectorAll(){return [];}
@@ -54,6 +55,12 @@ async function runAppRaceTests(assert,appSource,impl){
     $("filter").value="document";$("filter").handlers.change();assert($("items").children[0].children[1].textContent==="New");
     $("search").value="other";$("search").handlers.input();assert($("itemCount").textContent==="0 of 1 items");
     $("search").value="";$("search").handlers.input();assert($("itemCount").textContent==="1 of 1 items"&&calls===before);
+  });
+  await check("grid render restores tile focus without stealing other controls' focus",async()=>{
+    $("items").children[0].focus();$("sort").handlers.change();
+    assert(document.activeElement===$("items").children[0]);
+    $("search").focus();$("sort").handlers.change();
+    assert(document.activeElement===$("search"));
   });
   await check("logout discards pending lookup",async()=>{
     const l=lookup(old);$("logout").click();l.pending.resolve([root,old]);await l.promise;assert($("setup").hidden===false&&$("library").hidden&&$("preview").hidden&&$("items").children.length===0);
