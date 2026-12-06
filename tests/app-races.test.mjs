@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFile} from "node:fs/promises";
 import * as impl from "../docs/drive.mjs";
+import * as ui from "../docs/gallery-ui.mjs";
 async function runAppRaceTests(assert,appSource,impl){
   class Element{
     constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.textContent="";this.value="";this.hidden=false;}
@@ -24,7 +25,7 @@ async function runAppRaceTests(assert,appSource,impl){
   const c={metadata:async()=>root,list:()=>++calls===1?firstList.promise:Promise.resolve({files:[newer],incomplete:false}),pathWithin:(input,rootId)=>{assert(rootId===root.id);const pending=deferred();lookups.push({input,...pending});return pending.promise;}};
   const google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:({callback})=>({requestAccessToken:()=>{oauthDone=callback({access_token:"mock",scope,expires_in:3600});}})}}};
   const window={google,addEventListener(){}};
-  const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:()=>1,clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
+  const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:()=>1,clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
   new Function(...Object.keys(params),appSource.replace(/^import .*;\n/gm,""))(...Object.values(params));
   const tests=[];
   async function check(name,fn){await fn();tests.push(name);}
@@ -46,6 +47,12 @@ async function runAppRaceTests(assert,appSource,impl){
   });
   await check("latest ID lookup wins and normal ID lookup still opens file",async()=>{
     const a=lookup(old),b=lookup(other);b.pending.resolve([root,other]);await b.promise;assert($("previewName").textContent==="Other");a.pending.resolve([root,old]);await a.promise;assert($("previewName").textContent==="Other");
+  });
+  await check("category filter and search do not trigger extra Drive reads",async()=>{
+    const before=calls;$("filter").value="video";$("filter").handlers.change();assert($("itemCount").textContent==="0 of 1 items");
+    $("filter").value="document";$("filter").handlers.change();assert($("items").children[0].children[1].textContent==="New");
+    $("search").value="other";$("search").handlers.input();assert($("itemCount").textContent==="0 of 1 items");
+    $("search").value="";$("search").handlers.input();assert($("itemCount").textContent==="1 of 1 items"&&calls===before);
   });
   await check("logout discards pending lookup",async()=>{
     const l=lookup(old);$("logout").click();l.pending.resolve([root,old]);await l.promise;assert($("setup").hidden===false&&$("library").hidden&&$("preview").hidden&&$("items").children.length===0);

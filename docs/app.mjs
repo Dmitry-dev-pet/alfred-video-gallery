@@ -1,9 +1,12 @@
 import {driveId,kind,previewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
+import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
+let coverEpoch=0,coverAbort=null;const covers=new Map();
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
+$("filter").value="all";$("sort").value="name";
 const preferenceKey="alfred-video-gallery.folder.v1";
 const bareId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{10,150}$/.test(value);
 function loadPreference(){
@@ -49,8 +52,8 @@ function closePreview(){
 }
 function reset(message="",discardDraft=false){
   if(discardDraft)rootDraft="";
-  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();
-  trail=[];items=[];$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
+  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();
+  trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
   $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;updateSetup();status(message);
 }
 function startLogin(forceAccount=false){
@@ -95,27 +98,77 @@ $("logout").addEventListener("click",()=>{
 });
 window.addEventListener("pagehide",()=>reset("",true));
 function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[kind(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
+function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
 function render(){
-  const q=$("search").value.toLocaleLowerCase().trim();$("items").replaceChildren();
-  for(const f of items.filter(x=>String(x.name).toLocaleLowerCase().includes(q))){
-    const b=el("button");b.type="button";b.className="tile"+(f.mimeType===folder?" folder":"");
-    const symbol=el("span",f.mimeType===folder?"▰":({video:"▶",audio:"♫",img:"▧"}[kind(f)]||"□"));symbol.className="symbol";symbol.setAttribute("aria-hidden","true");b.append(symbol,el("strong",f.name||"Untitled"),el("span",describe(f)));
+  const visible=visibleItems();$("items").replaceChildren();$("itemCount").textContent=visible.length+" of "+items.length+" items";
+  $("thumbnails").disabled=!!coverAbort||thumbnailBatch(visible,covers).length===0;
+  for(const f of visible){
+    const type=category(f),b=el("button");b.type="button";b.className="tile "+type;
+    const symbol=el("span",({folder:"▰",video:"▶",audio:"♫",img:"▧",document:"□"})[type]);symbol.className="symbol";symbol.setAttribute("aria-hidden","true");
+    if(covers.has(f.id)){const img=el("img");img.src=covers.get(f.id);img.alt="";symbol.textContent="";symbol.append(img);}
+    b.append(symbol,el("strong",f.name||"Untitled"),el("span",describe(f)));
     b.addEventListener("click",()=>{if(f.mimeType===folder)navigate([...trail,f]);else show(f);});$("items").append(b);
-  }if(!$("items").children.length)$("items").append(el("p",q?"No matches.":"No visible files in this folder."));
+  }if(!visible.length){const empty=el("p",items.length?"No matching items. Try another filter.":"This folder is empty or contains no visible files.");empty.className="empty";$("items").append(empty);}
 }
 function breadcrumbs(){
-  $("crumbs").replaceChildren();trail.forEach((f,i)=>{const b=el("button",f.name||"Folder");b.type="button";b.addEventListener("click",()=>navigate(trail.slice(0,i+1)));$("crumbs").append(b);});
+  $("crumbs").replaceChildren();$("up").hidden=trail.length<2;$("folderTitle").textContent=trail.at(-1)?.name||"Projects & media";
+  trail.forEach((f,i)=>{const b=el("button",f.name||"Folder");b.type="button";if(i===trail.length-1)b.setAttribute("aria-current","page");b.addEventListener("click",()=>navigate(trail.slice(0,i+1)));$("crumbs").append(b);});
+}
+function clearCovers(){
+  coverEpoch++;coverAbort?.abort();coverAbort=null;
+  for(const url of covers.values())URL.revokeObjectURL(url);covers.clear();
+  $("thumbnails").disabled=true;
+}
+// Decode only a bounded local blob; revoke the source and dispose the decoder on every path.
+function coverBlob(chunks,f,signal){
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(Error("Cancelled"));return;}
+    const source=URL.createObjectURL(new Blob(chunks,{type:f.mimeType}));
+    const video=category(f)==="video",m=el(video?"video":"img");let settled=false,timeout;
+    const finish=(blob,err)=>{
+      if(settled)return;settled=true;clearTimeout(timeout);signal.removeEventListener("abort",cancel);
+      m.onloadeddata=m.onload=m.onerror=null;
+      if(video){m.pause();m.removeAttribute("src");m.load();}else m.removeAttribute("src");
+      URL.revokeObjectURL(source);if(err||!blob)reject(err||Error("No cover"));else resolve(blob);
+    };
+    const cancel=()=>finish(null,Error("Cancelled"));
+    const draw=()=>{
+      if(settled)return;
+      try{const w=video?m.videoWidth:m.naturalWidth,h=video?m.videoHeight:m.naturalHeight;if(!w||!h)throw Error("No frame");
+        const ratio=Math.min(1,360/Math.max(w,h)),canvas=el("canvas");canvas.width=Math.max(1,Math.round(w*ratio));canvas.height=Math.max(1,Math.round(h*ratio));
+        const context=canvas.getContext("2d");if(!context)throw Error("No canvas");context.drawImage(m,0,0,canvas.width,canvas.height);canvas.toBlob(blob=>finish(blob),"image/jpeg",.78);
+      }catch(e){finish(null,e);}
+    };
+    m.onerror=()=>finish(null,Error("Cannot decode cover"));if(video){m.muted=true;m.playsInline=true;m.preload="auto";m.onloadeddata=draw;}else m.onload=draw;
+    signal.addEventListener("abort",cancel,{once:true});timeout=setTimeout(()=>finish(null,Error("Cover timed out")),5000);m.src=source;
+  });
+}
+async function loadCovers(){
+  if(!session||coverAbort)return;
+  const batch=thumbnailBatch(visibleItems(),covers);if(!batch.length)return;
+  const s=session,epoch=++coverEpoch,controller=new AbortController();coverAbort=controller;
+  const current=()=>session===s&&epoch===coverEpoch&&!controller.signal.aborted;
+  $("thumbnails").disabled=true;status("Loading small media covers…");let loaded=0;
+  try{
+    for(const f of batch){
+      if(!current())return;
+      try{const chunks=await s.drive.media(f,controller.signal,thumbnailLimit);if(!current())return;
+        const blob=await coverBlob(chunks,f,controller.signal);if(!current())return;covers.set(f.id,URL.createObjectURL(blob));loaded++;
+      }catch(e){if(!current())return;if(e.status===401){error(e);return;}}
+    }
+    if(current())status(loaded+" of "+batch.length+" covers loaded · "+items.length+" items · read-only");
+  }finally{if(current()){coverAbort=null;render();}}
 }
 async function navigate(path){
   if(!session)return;const s=session,epoch=++navEpoch;
-  closePreview();items=[];trail=path;breadcrumbs();$("search").value="";$("items").replaceChildren();status("Reading folder…");
+  closePreview();clearCovers();items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
   try{if(path.at(-1).capabilities?.canListChildren===false)throw Error("Google did not grant access to the folder contents.");
     const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));}
   catch(e){if(session===s&&epoch===navEpoch)error(e);}
 }
 async function show(f){
   if(!session)return;const s=session;closePreview();const epoch=previewEpoch;
-  $("preview").hidden=false;$("previewName").textContent=f.name||"File";$("previewInfo").textContent=describe(f);$("openDrive").href=driveLink(f);
+  $("preview").hidden=false;$("previewName").textContent=f.name||"File";$("previewInfo").textContent=describe(f);$("openDrive").href=driveLink(f);$("preview").scrollIntoView({block:"nearest"});
   if(!previewable(f)){$("player").append(el("p","Preview unavailable for this size or format. Open in Google Drive."));return;}
   const controller=new AbortController();previewAbort=controller;$("player").append(el("p","Loading preview…"));
   try{const chunks=await s.drive.media(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;
@@ -126,6 +179,10 @@ async function show(f){
   catch(e){if(session!==s||epoch!==previewEpoch)return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p","Preview failed. Open the file in Google Drive."));}
 }
 $("search").addEventListener("input",render);
+$("filter").addEventListener("change",render);
+$("sort").addEventListener("change",render);
+$("up").addEventListener("click",()=>{if(trail.length>1)navigate(trail.slice(0,-1));});
+$("thumbnails").addEventListener("click",loadCovers);
 $("refresh").addEventListener("click",()=>{if(trail.length)navigate([...trail]);});
 $("closePreview").addEventListener("click",closePreview);
 $("openKnown").addEventListener("click",async()=>{
