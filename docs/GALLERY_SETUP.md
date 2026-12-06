@@ -14,7 +14,7 @@ Generic, browser-only viewer for **any user's** Google Drive archive. All projec
 4. After exact authorization and review, test two independent accounts with unrelated private folders; deny consent, verify wrong-account denial and cross-root direct-ID rejection, listing pagination and known-ID recovery, expiry and logout, small MP4/WAV/image and large-file fallback, desktop/tablet/mobile. Confirm no private data in public assets. Verify deployed HTTPS page independently. Do not publish/share Drive files or change permissions.
 
 ## Offline
-Run `node --test tests/gallery.test.mjs` (Node 18+). Test HTML locally with `python3 -m http.server 8000 --directory docs`; do not authorize an unapproved origin. Offline mocks are not evidence of live OAuth or media playback.
+Run `node --test tests/*.test.mjs` (Node 18+). Test HTML locally with `python3 -m http.server 8000 --directory docs`; do not authorize an unapproved origin. Offline mocks are not evidence of live OAuth or media playback.
 
 Official contracts:
 - https://developers.google.com/identity/oauth2/web/guides/use-token-model
