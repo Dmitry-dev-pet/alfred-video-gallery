@@ -3,6 +3,7 @@ import test from "node:test";
 import {readFile} from "node:fs/promises";
 import * as impl from "../docs/drive.mjs";
 import * as ui from "../docs/gallery-ui.mjs";
+import * as project from "../docs/project-ui.mjs";
 
 async function resumeTests(assert,appSource,impl){
   const root={id:"root00000001",mimeType:"application/vnd.google-apps.folder",name:"Root"};
@@ -31,7 +32,7 @@ async function resumeTests(assert,appSource,impl){
       pathWithin:async(input,r)=>{lookups.push([input,r]);assert(r===root.id);if(denyLast||input!==sub.id)throw Error("Outside or missing");return [root,sub];},
       list:async id=>{listed.push(id);return {files:id===root.id?[sub]:[],incomplete:false};}
     };
-    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
+    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
     new Function(...Object.keys(params),appSource.replace(/^import .*;\n/gm,""))(...Object.values(params));
     return {$,events,prompts,lookups,listed,login:async(id="login")=>{$(id).click();await authDone;},expire:()=>expiry?.()};
   }

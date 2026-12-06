@@ -1,6 +1,8 @@
 import {driveId,kind,previewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
+import {projectFolders,inspectProject} from "./project-ui.mjs";
+let projectAbort=null;
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
@@ -52,7 +54,7 @@ function closePreview(){
 }
 function reset(message="",discardDraft=false){
   if(discardDraft)rootDraft="";
-  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();
+  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();
   trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
   $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;updateSetup();status(message);
 }
@@ -159,11 +161,37 @@ async function loadCovers(){
     if(current())status(loaded+" of "+batch.length+" covers loaded · "+items.length+" items · read-only");
   }finally{if(current()){coverAbort=null;render();}}
 }
+function clearProject(){
+  projectAbort?.abort();projectAbort=null;$("projectView").hidden=true;
+  for(const id of ["projectTitle","projectMeta","projectNotes","projectMessage"])$(id).textContent="";
+  $("projectExports").replaceChildren();$("projectFolders").replaceChildren();
+}
+async function renderProject(s,path,files,epoch){
+  if(!projectFolders(files))return;
+  const controller=new AbortController();projectAbort=controller;
+  const current=()=>session===s&&navEpoch===epoch&&projectAbort===controller;
+  $("projectView").hidden=false;$("projectTitle").textContent=path.at(-1)?.name||"Video project";
+  $("projectMessage").textContent="Reading project materials…";
+  try{
+    const p=await inspectProject(s.drive,path.at(-1),files,controller.signal);if(!current()||!p)return;
+    const m=p.manifest;
+    if(m?.title)$("projectTitle").textContent=m.title;
+    $("projectMeta").textContent=[m?.version?"Declared version: "+m.version:"",m?.status?"Declared stage: "+m.status:"",m?.language,m?.duration?m.duration+" s":""].filter(Boolean).join(" · ")||"No verified editorial state";
+    $("projectNotes").textContent=m?.notes||"";
+    if(p.preferred){
+      const b=el("button");b.type="button";b.append(el("small",p.selection),el("strong",p.preferred.name||"Video"),el("small",describe(p.preferred)));b.addEventListener("click",()=>show(p.preferred));$("projectExports").append(b);
+      for(const f of p.exports.filter(f=>f.id!==p.preferred.id).slice(0,20)){const v=el("button",f.name||"Video");v.type="button";v.addEventListener("click",()=>show(f));$("projectExports").append(v);}
+    }else $("projectExports").append(el("p","No video exports returned. Open the Exports folder or a known file link."));
+    for(const {role,file} of p.folders){const b=el("button",role+" →");b.type="button";b.addEventListener("click",()=>navigate([...path,file]));$("projectFolders").append(b);}
+    if(p.manifestFile){const b=el("button","View project.json");b.type="button";b.addEventListener("click",()=>show(p.manifestFile));$("projectFolders").append(b);}
+    $("projectMessage").textContent=p.issues.join(" · ");
+  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("projectMessage").textContent="Project information unavailable. Browse folders below.";}
+}
 async function navigate(path){
   if(!session)return;const s=session,epoch=++navEpoch;
-  closePreview();clearCovers();items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
+  closePreview();clearCovers();clearProject();items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
   try{if(path.at(-1).capabilities?.canListChildren===false)throw Error("Google did not grant access to the folder contents.");
-    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));}
+    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));void renderProject(s,path,items,epoch);}
   catch(e){if(session===s&&epoch===navEpoch)error(e);}
 }
 async function show(f){

@@ -81,8 +81,7 @@ export function client(token,fetcher,signal){
     if(path[0].mimeType!==folder)throw Error("Root is not a folder.");
     return path;
   }
-  async function media(f,requestSignal=signal,limit=64*1024*1024){
-    if(!previewable(f,limit))throw Error("Use the Drive viewer.");
+  async function readBytes(f,requestSignal,limit){
     const ref=remember(f);const r=await get("/"+driveId(ref.id),{alt:"media",supportsAllDrives:"true"},requestSignal,[ref.id]);
     const mime=(r.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
     if(mime&&mime!=="application/octet-stream"&&mime!==f.mimeType)throw Error("Unexpected media type.");
@@ -94,5 +93,19 @@ export function client(token,fetcher,signal){
     finally{try{await reader.cancel();}catch{}reader.releaseLock();}
     return chunks;
   }
-  return {metadata,list,pathWithin,media};
+  async function media(f,requestSignal=signal,limit=64*1024*1024){
+    if(!previewable(f,limit))throw Error("Use the Drive viewer.");
+    return readBytes(f,requestSignal,limit);
+  }
+  async function manifest(f,parent,requestSignal=signal){
+    const limit=256*1024;parent=driveId(parent);
+    if(f.name!=="project.json"||!f.parents?.includes(parent))throw Error("Not a listed project manifest.");
+    const actual=await metadata(f.id),size=Number(actual.size);
+    if(actual.name!=="project.json"||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>limit)throw Error("Invalid project manifest metadata.");
+    if(requestSignal?.aborted)throw Error("Cancelled");
+    const chunks=await readBytes(actual,requestSignal,limit),bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+  }
+  return {metadata,list,pathWithin,media,manifest};
 }

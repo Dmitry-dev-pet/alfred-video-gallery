@@ -19,3 +19,5 @@ Not deployed. Offline Drive API contract tests passed in a JavaScript sandbox; r
 Run `node --test tests/*.test.mjs` (Node 18+). Serve the static UI with `python3 -m http.server 8000 --directory docs`. See [setup and release checks](docs/GALLERY_SETUP.md) before configuring Google OAuth or Pages.
 
 The OAuth scope `drive.readonly` permits account-wide reading; the selected folder limits application navigation, not Google's permission grant. No secrets should ever be committed. Do not grant the app access to real accounts before reviewing the hosting origin and the code.
+
+Optional project view recognizes the seven-category media project layout, prioritizes listed video exports and links to source categories. A uniquely listed, bounded project.json can supply declared editorial metadata; missing manifests fall back to ordinary browsing. No project-specific data is included.
