@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Alfred Video Gallery</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
+<body><header><div class="brand"><div class="logo">AV</div><div><h1>Alfred Video Gallery</h1><p>Your Drive. Your media.</p></div></div><button id="logout" type="button" hidden>Sign out</button></header>
+<main><section id="setup" class="panel"><h2>Open your video archive</h2><p>Browse any folder on your own Google Drive. Nothing is uploaded or edited.</p>
+<label>Drive folder link or ID<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
+<label id="devConfig">OAuth Client ID (development only)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
+<p class="notice">Google's read-only permission covers all Drive files you can access. This viewer navigates only the folder you select. No token is stored on our servers.</p>
+<button id="login" class="primary" type="button">Connect Google Drive</button></section>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="library" hidden><div class="toolbar"><nav id="crumbs" aria-label="Folder path"></nav><button id="refresh" type="button">Refresh</button></div><div class="tools"><input id="search" type="search" placeholder="Filter this folder" aria-label="Filter this folder"><div class="lookup"><input id="known" placeholder="Missing file link or ID" aria-label="File or folder link"><button id="openKnown" type="button">Open by ID</button></div></div><div id="items" class="grid"></div></section>
+<section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Close</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Open in Google Drive ↗</a></section></main>
+<footer>Read-only · Google Drive · <a href="./privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a></footer></body></html>
