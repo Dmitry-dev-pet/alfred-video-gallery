@@ -27,6 +27,11 @@ export function previewable(f,limit=64*1024*1024){
   return !!kind(f)&&f.capabilities?.canDownload===true&&Number.isSafeInteger(n)&&n>0&&n<=limit;
 }
 
+export const textLimit=256*1024;
+export function textPreviewable(f){
+  const n=Number(f.size);
+  return /\.(txt|md|srt|vtt|json)$/i.test(String(f.name||""))&&["text/plain","text/markdown","text/vtt","application/x-subrip","application/json","application/octet-stream"].includes(f.mimeType)&&f.capabilities?.canDownload===true&&Number.isSafeInteger(n)&&n>0&&n<=textLimit;
+}
 export function driveLink(f){
   const url=f.mimeType==="application/vnd.google-apps.folder"?"https://drive.google.com/drive/folders/"+driveId(f.id):"https://drive.google.com/file/d/"+driveId(f.id)+"/view";
   return /^[A-Za-z0-9_-]{1,256}$/.test(f.resourceKey||"")?url+"?resourcekey="+encodeURIComponent(f.resourceKey):url;
@@ -53,18 +58,19 @@ export function client(token,fetcher,signal){
     const r=await fetcher(base+path+"?"+query,{method:"GET",headers,credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:requestSignal});
     if(!r.ok){const e=Error(r.status===401?"Session expired. Sign in again.":r.status===403?"Google denied read access.":r.status===404?"File unavailable.":"Drive error "+r.status);e.status=r.status;throw e;}return r;
   }
-  async function metadata(input){
+  async function metadata(input,requestSignal=signal){
     const ref=remember(driveRef(input)),id=ref.id;
-    const f=await(await get("/"+id,{fields,supportsAllDrives:"true"},signal,[id])).json();
+    const f=await(await get("/"+id,{fields,supportsAllDrives:"true"},requestSignal,[id])).json();
     if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return remember(f);
   }
-  async function list(input){
-    const f=await metadata(input),id=f.id;
+  async function list(input,requestSignal=signal,expectedParent=null){
+    const f=await metadata(input,requestSignal),id=f.id;
+    if(expectedParent!==null&&(!f.parents?.includes(driveId(expectedParent))||f.parents.length!==1))throw Error("Folder is no longer a direct child.");
     if(f.mimeType!==folder||f.capabilities?.canListChildren===false)throw Error("Folder cannot be listed.");
     const driveIdParam=f.driveId?driveId(f.driveId):null;
     let next,incomplete=false;const seen=new Set(),files=new Map();
     do{
-      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},signal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
+      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
       incomplete||=data.incompleteSearch===true;
       for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut)files.set(f.id,remember(f));
       next=data.nextPageToken;if(next&&seen.has(next))throw Error("Repeated Drive page.");if(next)seen.add(next);
@@ -100,12 +106,20 @@ export function client(token,fetcher,signal){
   async function manifest(f,parent,requestSignal=signal){
     const limit=256*1024;parent=driveId(parent);
     if(f.name!=="project.json"||!f.parents?.includes(parent))throw Error("Not a listed project manifest.");
-    const actual=await metadata(f.id),size=Number(actual.size);
+    const actual=await metadata(f.id,requestSignal),size=Number(actual.size);
     if(actual.name!=="project.json"||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>limit)throw Error("Invalid project manifest metadata.");
     if(requestSignal?.aborted)throw Error("Cancelled");
     const chunks=await readBytes(actual,requestSignal,limit),bytes=new Uint8Array(size);let offset=0;
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
   }
-  return {metadata,list,pathWithin,media,manifest};
+  async function text(f,requestSignal=signal){
+    if(!textPreviewable(f)||f.parents?.length!==1)throw Error("Use the Drive viewer.");
+    const actual=await metadata(f.id,requestSignal);
+    if(!textPreviewable(actual)||actual.name!==f.name||actual.parents?.length!==1||actual.parents[0]!==f.parents[0])throw Error("Text file metadata changed.");
+    const chunks=await readBytes(actual,requestSignal,textLimit),bytes=new Uint8Array(Number(actual.size));let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+  }
+  return {metadata,list,pathWithin,media,manifest,text};
 }

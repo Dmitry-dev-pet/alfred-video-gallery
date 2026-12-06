@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import * as impl from "../docs/drive.mjs";
 import * as ui from "../docs/gallery-ui.mjs";
 import * as project from "../docs/project-ui.mjs";
+import * as catalog from "../docs/catalog-ui.mjs";
 async function runAppRaceTests(assert,appSource,impl){
   class Element{
     constructor(tag){this.tagName=tag;this.dataset={};this.children=[];this.handlers={};this.textContent="";this.value="";this.hidden=false;}
@@ -27,7 +28,7 @@ async function runAppRaceTests(assert,appSource,impl){
   const c={metadata:async()=>root,list:()=>++calls===1?firstList.promise:Promise.resolve({files:[newer],incomplete:false}),pathWithin:(input,rootId)=>{assert(rootId===root.id);const pending=deferred();lookups.push({input,...pending});return pending.promise;}};
   const google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:({callback})=>({requestAccessToken:()=>{oauthDone=callback({access_token:"mock",scope,expires_in:3600});}})}}};
   const window={google,addEventListener(){}};
-  const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:()=>1,clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
+  const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,...catalog,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:()=>1,clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
   new Function(...Object.keys(params),appSource.replace(/^import .*;\n/gm,""))(...Object.values(params));
   const tests=[];
   async function check(name,fn){await fn();tests.push(name);}
@@ -67,4 +68,4 @@ async function runAppRaceTests(assert,appSource,impl){
   });
   return tests;
 }
-test("Gallery UI lookup races", async()=>{const source=await readFile(new URL("../docs/app.mjs",import.meta.url),"utf8");const {driveId,kind,previewable,driveLink}=impl;await runAppRaceTests(assert.ok,source,{driveId,kind,previewable,driveLink});});
+test("Gallery UI lookup races", async()=>{const source=await readFile(new URL("../docs/app.mjs",import.meta.url),"utf8");await runAppRaceTests(assert.ok,source,impl);});

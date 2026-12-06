@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>Alfred Video Gallery</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Video Gallery</h1><p>Private media workspace</p></div></div><button id="logout" type="button" hidden>Sign out</button></header>
-<main><section id="setup" class="panel"><p class="eyebrow">YOUR WORKSPACE</p><h2>Open your video archive</h2><p>Browse any folder on your own Google Drive. Nothing is uploaded or edited.</p>
+<title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Private video library</p></div></div><button id="logout" type="button" hidden>Sign out</button></header>
+<main><section id="setup" class="panel"><p class="eyebrow">YOUR WORKSPACE</p><h2>Open your video archive</h2><p>Choose the archive containing your videos. Everything stays on your Google Drive. Small named cover images may be loaded automatically; video files load only when selected.</p>
 <label>Drive folder link or ID<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
 <label id="devConfig">OAuth Client ID (development only)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
 <p class="notice">Google's read-only permission covers all Drive files you can access. This viewer navigates only the folder you select. No token is stored on our servers.</p>
@@ -12,9 +12,24 @@
 <p class="notice">Optional: saves only folder IDs in this browser, visible to other sites on the same origin. No account, token or resource key is saved. Sign out clears the saved folder.</p>
 <button id="login" class="primary" type="button">Connect Google Drive</button> <button id="switchAccount" type="button" hidden>Use another Google account</button></section>
 <p id="status" role="status" aria-live="polite"></p>
-<section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Close</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Open in Google Drive ↗</a></section>
+<div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Close</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Open in Google Drive ↗</a></section></div>
 <section id="library" hidden>
-  <div class="toolbar pathbar"><div class="path"><button id="up" type="button" aria-label="Parent folder" hidden>↑ Up</button><nav id="crumbs" aria-label="Folder path"></nav></div><button id="refresh" type="button">↻ Refresh</button></div>
+  <section id="catalogView" hidden aria-label="Video library">
+    <div class="library-heading"><div><p class="eyebrow">YOUR COLLECTION</p><h2>Video library</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet">↻ Refresh</button></div>
+    <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Search videos…" aria-label="Search videos"><select id="catalogFilter" aria-label="Filter projects"><option value="all">All projects</option><option value="with-video">With video</option><option value="without-video">No export yet</option></select></div>
+    <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p><button id="catalogMore" type="button" hidden>Load more projects</button>
+  </section>
+  <section id="projectView" hidden aria-label="Video details">
+    <div class="detail-heading"><button id="backCatalog" type="button" class="quiet">← All videos</button><a id="projectDrive" target="_blank" rel="noopener noreferrer">Open original in Drive ↗</a></div>
+    <h2 id="projectTitle" class="detail-title"></h2><p id="projectMeta" class="muted"></p><p id="projectDescription" class="description"></p>
+    <div class="watch-layout">
+      <div id="projectPlayer" class="watch-stage"><div id="projectPlaceholder" class="watch-placeholder"><div class="play-symbol" aria-hidden="true">▶</div><p id="selectedExport"></p><button id="playPreferred" class="primary" type="button" hidden>Play video</button></div></div>
+      <aside class="watch-sidebar"><section><p class="eyebrow">WATCH</p><h3>Versions</h3><div id="projectExports" class="version-list"></div></section>
+      <section id="materialsSection" hidden><h3>Materials</h3><div id="projectFolders" class="material-tabs"></div><div id="materialFiles" class="material-files" aria-live="polite"></div></section>
+      <section id="notesSection" hidden><h3>Notes</h3><p id="projectNotes"></p></section><p id="projectMessage" class="notice" role="status"></p></aside>
+    </div>
+  </section>
+  <details id="filesView" class="original-files"><summary>Original files &amp; recovery</summary><div class="toolbar pathbar"><div class="path"><button id="up" type="button" aria-label="Parent folder" hidden>↑ Up</button><nav id="crumbs" aria-label="Folder path"></nav></div><button id="refresh" type="button">↻ Refresh</button></div>
   <div class="workspace-heading"><div><p class="eyebrow">MEDIA WORKSPACE</p><h2 id="folderTitle">Projects &amp; media</h2><p id="itemCount" class="muted" aria-live="polite"></p></div></div>
   <div class="tools">
     <input id="search" type="search" placeholder="Search this folder…" aria-label="Search this folder">
@@ -23,8 +38,7 @@
     <button id="thumbnails" type="button" title="Load covers for small, supported video and image files">Load covers</button>
   </div>
   <details class="advanced"><summary>Open a file or folder by link</summary><div class="lookup"><input id="known" placeholder="Drive file or folder link / ID" aria-label="File or folder link"><button id="openKnown" type="button">Open</button></div></details>
-  <section id="projectView" class="project-view" hidden aria-label="Video project"><div class="project-main"><p class="eyebrow">VIDEO PROJECT</p><h2 id="projectTitle"></h2><p id="projectMeta" class="muted"></p><p id="projectNotes"></p><div id="projectExports" class="export-list"></div><p id="projectMessage" class="notice" role="status"></p></div><div><h3>Project materials</h3><div id="projectFolders" class="project-folders"></div></div></section>
-  <div id="items" class="grid"></div>
+  <div id="items" class="grid"></div></details>
 </section>
 </main>
 <footer>Read-only · Google Drive · <a href="./privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a></footer></body></html>

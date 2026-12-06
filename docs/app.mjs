@@ -1,13 +1,16 @@
-import {driveId,kind,previewable,driveLink,client} from "./drive.mjs";
+import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
-import {projectFolders,inspectProject} from "./project-ui.mjs";
-let projectAbort=null;
+import {projectFolders,posterLimit} from "./project-ui.mjs";
+import {catalogCandidates,readCatalogPage,readProject,catalogTitle,displayTitle,filterCatalog,standaloneProject} from "./catalog-ui.mjs";
+let projectAbort=null,materialAbort=null,catalogAbort=null,catalogBusy=false,catalogRows=[],catalogQueue=[],catalogOffset=0,catalogRoot=null,activeProject=null,versionButtons=[];
+const catalogCovers=new Map();
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 let coverEpoch=0,coverAbort=null;const covers=new Map(),failedCovers=new Set();
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
+$("catalogView").hidden=true;$("projectView").hidden=true;$("filesView").open=false;$("catalogFilter").value="all";
 $("filter").value="all";$("sort").value="name";
 const preferenceKey="alfred-video-gallery.folder.v1";
 const bareId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{10,150}$/.test(value);
@@ -51,10 +54,11 @@ function closePreview(){
   for(const m of $("player").querySelectorAll("video,audio")){m.pause();m.removeAttribute("src");m.load();}
   $("player").replaceChildren();if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;
   $("previewName").textContent="";$("previewInfo").textContent="";$("openDrive").removeAttribute("href");$("preview").hidden=true;
+  $("projectPlaceholder").hidden=false;
 }
 function reset(message="",discardDraft=false){
   if(discardDraft)rootDraft="";
-  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();
+  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();clearCatalog();
   trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
   $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;updateSetup();status(message);
 }
@@ -164,51 +168,139 @@ async function loadCovers(){
     if(current())status(loaded+" of "+batch.length+" covers loaded · "+items.length+" items · read-only");
   }finally{if(current()){coverAbort=null;render();}}
 }
+function clearCatalog(){
+  catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogRows=[];catalogQueue=[];catalogOffset=0;catalogRoot=null;
+  for(const url of catalogCovers.values())URL.revokeObjectURL(url);catalogCovers.clear();
+  $("catalogView").hidden=true;$("catalogCards").replaceChildren();$("catalogNotice").textContent="";$("catalogCount").textContent="";$("catalogMore").hidden=true;
+}
+function renderCatalog(){
+  const rows=filterCatalog(catalogRows,$("catalogSearch").value,$("catalogFilter").value);
+  const old=Array.from($("catalogCards").children).find(b=>b===document.activeElement)?.dataset?.fileId;
+  $("catalogCards").replaceChildren();$("catalogCount").textContent=rows.length+" shown · "+catalogRows.length+" found";
+  for(const row of rows){
+    const p=row.project,m=p.manifest,title=catalogTitle(row),b=el("button");b.type="button";b.className="poster-card";b.dataset.fileId=row.file.id;
+    const art=el("span");art.className="poster-art";
+    if(catalogCovers.has(row.file.id)){const image=el("img");image.src=catalogCovers.get(row.file.id);image.alt="";art.append(image);}
+    else{const fallback=el("span",title);fallback.className="poster-fallback";art.append(fallback);}
+    if(p.preferred){const play=el("span","▶");play.className="poster-play";play.setAttribute("aria-hidden","true");art.append(play);}
+    const meta=el("span",[m?.version,m?.language,m?.duration?m.duration+" s":"",m?.status,p.preferred?null:"No export listed"].filter(Boolean).join(" · ")||(p.exports.length+" video"+(p.exports.length===1?"":"s")+" · "+(row.standalone?"Video file":"Project")));meta.className="poster-meta";
+    b.append(art,el("strong",title),meta);if(m?.description){const d=el("span",m.description);d.className="poster-desc";b.append(d);}
+    b.addEventListener("click",()=>{if(row.standalone)openStandalone(row.file);else navigate([catalogRoot,row.file]);});$("catalogCards").append(b);
+    if(old&&old===row.file.id)b.focus({preventScroll:true});
+  }
+  if(!rows.length&&!catalogBusy){const p=el("p",catalogRows.length?"No matching videos.":"No video projects found in this batch. Original files are available below.");p.className="empty";$("catalogCards").append(p);}
+  $("catalogMore").hidden=catalogOffset>=catalogQueue.length;$("catalogMore").disabled=catalogBusy;
+}
+async function loadCatalog(){
+  if(!session||!catalogRoot||catalogBusy)return;
+  const s=session,root=catalogRoot,controller=new AbortController();catalogAbort=controller;catalogBusy=true;
+  const current=()=>session===s&&catalogRoot===root&&catalogAbort===controller&&!controller.signal.aborted;
+  $("catalogNotice").textContent="Reading video projects…";renderCatalog();
+  try{
+    const page=await readCatalogPage(s.drive,root,catalogQueue,catalogOffset,controller.signal);if(!current())return;
+    catalogRows.push(...page.rows);catalogOffset=page.next;renderCatalog();
+    // Only small, explicitly named poster images; never retrieve video bytes to populate the catalog.
+    for(const row of page.rows){
+      if(!current())return;if(catalogCovers.size>=24)break;
+      const f=row.project.poster;if(!f)continue;
+      try{const chunks=await s.drive.media(f,controller.signal,posterLimit);if(!current())return;
+        const blob=await coverBlob(chunks,f,controller.signal);if(!current())return;catalogCovers.set(row.file.id,URL.createObjectURL(blob));}
+      catch(e){if(!current())return;if(e.status===401){error(e);return;}}
+    }
+    if(current())$("catalogNotice").textContent=[page.remaining?page.remaining+" more candidates not yet checked":"",...page.issues].filter(Boolean).join(" · ");
+  }catch(e){if(current())error(e);}
+  finally{if(current()){catalogBusy=false;renderCatalog();}}
+}
+function startCatalog(root,files){
+  catalogRoot=root;catalogQueue=catalogCandidates(root,files);$("catalogSearch").value="";$("catalogFilter").value="all";$("catalogView").hidden=false;
+  void loadCatalog();
+}
 function clearProject(){
-  projectAbort?.abort();projectAbort=null;$("projectView").hidden=true;
-  for(const id of ["projectTitle","projectMeta","projectNotes","projectMessage"])$(id).textContent="";
-  $("projectExports").replaceChildren();$("projectFolders").replaceChildren();
+  projectAbort?.abort();materialAbort?.abort();projectAbort=null;materialAbort=null;activeProject=null;versionButtons=[];
+  $("projectView").hidden=true;$("materialsSection").hidden=true;$("notesSection").hidden=true;$("playPreferred").hidden=true;
+  $("previewHome").append($("preview"));
+  for(const id of ["projectTitle","projectMeta","projectDescription","projectNotes","projectMessage","selectedExport"])$(id).textContent="";
+  $("projectDrive").removeAttribute("href");$("projectExports").replaceChildren();$("projectFolders").replaceChildren();$("materialFiles").replaceChildren();
+}
+function selectVersion(file){
+  for(const {file:f,button} of versionButtons)button.setAttribute("aria-pressed",String(f.id===file.id));
+  $("selectedExport").textContent=file.name||"Video";
+  void show(file);
+}
+function presentProject(root,p){
+  activeProject={root,p};$("catalogView").hidden=true;$("projectView").hidden=false;$("backCatalog").hidden=trail.length===1&&root.id===trail[0]?.id;
+  $("projectPlayer").append($("preview"));$("projectTitle").textContent=p.manifest?.title||displayTitle(root);
+  const m=p.manifest;
+  $("projectMeta").textContent=[m?.version?"Version "+m.version:"",m?.language,m?.duration?m.duration+" s":"",m?.status?"Declared: "+m.status:"",p.exports.length?p.exports.length+" video"+(p.exports.length===1?"":"s"):"No export listed"].filter(Boolean).join(" · ");
+  $("projectDescription").textContent=m?.description||"";$("projectNotes").textContent=m?.notes||"";$("notesSection").hidden=!m?.notes;
+  $("projectDrive").href=driveLink(root);
+  $("selectedExport").textContent=p.preferred?p.preferred.name||"Video":"No video export is listed.";
+  $("playPreferred").hidden=!p.preferred;
+  const preferred=p.preferred?[p.preferred,...p.exports.filter(f=>f.id!==p.preferred.id)]:p.exports;
+  for(const f of preferred){
+    const b=el("button");b.type="button";b.setAttribute("aria-pressed","false");
+    b.append(el("strong",displayTitle(f)),el("small",(f.id===p.preferred?.id?p.selection+" · ":"")+describe(f)));b.addEventListener("click",()=>selectVersion(f));versionButtons.push({file:f,button:b});$("projectExports").append(b);
+  }
+  if(!preferred.length)$("projectExports").append(el("p","No available exports."));
+  const materials=p.folders.filter(x=>x.role!=="Exports");$("materialsSection").hidden=!materials.length;
+  const labels={Research:"Research",Voice:"Voice",Footage:"Footage",Graphics:"Graphics",Music:"Music",Project:"Scripts & subtitles"};
+  for(const {role,file} of materials){const b=el("button",labels[role]||role);b.type="button";b.setAttribute("aria-pressed","false");b.addEventListener("click",()=>openMaterials(root,file,b));$("projectFolders").append(b);}
+  $("projectMessage").textContent=p.issues.filter(x=>x!=="project.json not listed").join(" · ");
+  if(!m)$("projectMeta").textContent+=" · Editorial status not recorded";
 }
 async function renderProject(s,path,files,epoch){
-  if(!projectFolders(files))return;
   const controller=new AbortController();projectAbort=controller;
-  const current=()=>session===s&&navEpoch===epoch&&projectAbort===controller;
-  $("projectView").hidden=false;$("projectTitle").textContent=path.at(-1)?.name||"Video project";
-  $("projectMessage").textContent="Reading project materials…";
+  const current=()=>session===s&&navEpoch===epoch&&projectAbort===controller&&!controller.signal.aborted;
+  $("projectView").hidden=false;$("projectTitle").textContent=displayTitle(path.at(-1));$("projectMessage").textContent="Reading video details…";
+  try{const p=await readProject(s.drive,path.at(-1),files,controller.signal);if(!current()||!p)return;presentProject(path.at(-1),p);}
+  catch(e){if(current()){if(e.status===401)error(e);else $("projectMessage").textContent="Project information unavailable. Original files are below.";}}
+}
+function openStandalone(file){
+  if(!session)return;navEpoch++;closePreview();clearProject();clearCatalog();$("filesView").open=false;presentProject(file,standaloneProject(file));
+}
+async function openMaterials(root,folderFile,button){
+  if(!session||!activeProject)return;materialAbort?.abort();const controller=new AbortController();materialAbort=controller;const s=session,p=activeProject;
+  const current=()=>session===s&&activeProject===p&&materialAbort===controller&&!controller.signal.aborted;
+  for(const b of Array.from($("projectFolders").children))b.setAttribute("aria-pressed",String(b===button));
+  $("materialFiles").replaceChildren(el("p","Loading materials…"));
   try{
-    const p=await inspectProject(s.drive,path.at(-1),files,controller.signal);if(!current()||!p)return;
-    const m=p.manifest;
-    if(m?.title)$("projectTitle").textContent=m.title;
-    $("projectMeta").textContent=[m?.version?"Declared version: "+m.version:"",m?.status?"Declared stage: "+m.status:"",m?.language,m?.duration?m.duration+" s":""].filter(Boolean).join(" · ")||"No verified editorial state";
-    $("projectNotes").textContent=m?.notes||"";
-    if(p.preferred){
-      const b=el("button");b.type="button";b.append(el("small",p.selection),el("strong",p.preferred.name||"Video"),el("small",describe(p.preferred)));b.addEventListener("click",()=>show(p.preferred));$("projectExports").append(b);
-      for(const f of p.exports.filter(f=>f.id!==p.preferred.id).slice(0,20)){const v=el("button",f.name||"Video");v.type="button";v.addEventListener("click",()=>show(f));$("projectExports").append(v);}
-    }else $("projectExports").append(el("p","No video exports returned. Open the Exports folder or a known file link."));
-    for(const {role,file} of p.folders){const b=el("button",role+" →");b.type="button";b.addEventListener("click",()=>navigate([...path,file]));$("projectFolders").append(b);}
-    if(p.manifestFile){const b=el("button","View project.json");b.type="button";b.addEventListener("click",()=>show(p.manifestFile));$("projectFolders").append(b);}
-    $("projectMessage").textContent=p.issues.join(" · ");
-  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("projectMessage").textContent="Project information unavailable. Browse folders below.";}
+    const data=await s.drive.list(folderFile.id,controller.signal,root.id);if(!current())return;$("materialFiles").replaceChildren();
+    for(const f of selectItems(data.files,"","all","name")){
+      if(category(f)==="folder"){const a=el("a",f.name||"Folder");a.href=driveLink(f);a.target="_blank";a.rel="noopener noreferrer";$("materialFiles").append(a);}
+      else{const b=el("button");b.type="button";b.append(el("strong",f.name||"File"),el("small",describe(f)));b.addEventListener("click",()=>{for(const {button:v} of versionButtons)v.setAttribute("aria-pressed","false");void show(f);});$("materialFiles").append(b);}
+    }
+    if(!data.files.length)$("materialFiles").append(el("p","No files listed."));
+    if(data.incomplete)$("materialFiles").append(el("p","Drive reports an incomplete listing."));
+  }catch(e){if(current()){if(e.status===401)error(e);else $("materialFiles").replaceChildren(el("p","Cannot read this category. Open original files in Drive."));}}
 }
 async function navigate(path){
   if(!session)return;const s=session,epoch=++navEpoch;
-  closePreview();clearCovers();clearProject();items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
+  closePreview();clearCovers();clearProject();clearCatalog();$("filesView").open=false;items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
   try{if(path.at(-1).capabilities?.canListChildren===false)throw Error("Google did not grant access to the folder contents.");
-    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));void renderProject(s,path,items,epoch);}
+    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));if(projectFolders(items)||(path.length>1&&items.some(f=>category(f)==="video")))void renderProject(s,path,items,epoch);else if(path.length===1)startCatalog(path[0],items);else $("filesView").open=true;}
   catch(e){if(session===s&&epoch===navEpoch)error(e);}
 }
 async function show(f){
   if(!session)return;const s=session;closePreview();const epoch=previewEpoch;
+  if(activeProject){$("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=true;}else $("previewHome").append($("preview"));
   $("preview").hidden=false;$("previewName").textContent=f.name||"File";$("previewInfo").textContent=describe(f);$("openDrive").href=driveLink(f);$("preview").scrollIntoView({block:"nearest"});
-  if(!previewable(f)){$("player").append(el("p","Preview unavailable for this size or format. Open in Google Drive."));return;}
+  const readableText=textPreviewable(f);
+  if(!previewable(f)&&!readableText){$("player").append(el("p","Preview unavailable for this size or format. Open in Google Drive."));return;}
   const controller=new AbortController();previewAbort=controller;$("player").append(el("p","Loading preview…"));
-  try{const chunks=await s.drive.media(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;
+  try{if(readableText){const value=await s.drive.text(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;$("player").replaceChildren(el("pre",value));return;}
+    const chunks=await s.drive.media(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;
     blobURL=URL.createObjectURL(new Blob(chunks,{type:f.mimeType}));const type=kind(f),m=el(type);m.src=blobURL;
     if(type==="img")m.alt=f.name||"Image";else{m.controls=true;m.preload="metadata";if(type==="video")m.playsInline=true;}
     m.addEventListener("error",()=>{if(session===s&&epoch===previewEpoch)$("previewInfo").textContent="Browser cannot play this file. Open it in Drive.";});
     $("player").replaceChildren(m);$("preview").scrollIntoView({block:"nearest"});}
   catch(e){if(session!==s||epoch!==previewEpoch)return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p","Preview failed. Open the file in Google Drive."));}
 }
+$("catalogSearch").addEventListener("input",renderCatalog);
+$("catalogFilter").addEventListener("change",renderCatalog);
+$("catalogRefresh").addEventListener("click",()=>{if(trail.length)navigate([trail[0]]);});
+$("catalogMore").addEventListener("click",loadCatalog);
+$("backCatalog").addEventListener("click",()=>{if(trail.length)navigate([trail[0]]);});
+$("playPreferred").addEventListener("click",()=>{if(activeProject?.p.preferred)selectVersion(activeProject.p.preferred);});
 $("search").addEventListener("input",render);
 $("filter").addEventListener("change",render);
 $("sort").addEventListener("change",render);
