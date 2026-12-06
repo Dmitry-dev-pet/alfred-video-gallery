@@ -4,6 +4,40 @@ const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
+const preferenceKey="alfred-video-gallery.folder.v1";
+const bareId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{10,150}$/.test(value);
+function loadPreference(){
+  try{
+    const raw=window.localStorage.getItem(preferenceKey);
+    if(!raw||raw.length>400)return null;
+    const value=JSON.parse(raw);
+    if(!value||Object.keys(value).sort().join(",")!=="last,root"||!bareId(value.root)||!bareId(value.last))return null;
+    return {root:value.root,last:value.last};
+  }catch{return null;}
+}
+let remembered=loadPreference(),rootDraft="";
+$("root").value=remembered?.root||"";
+$("rememberFolder").checked=!!remembered;
+function forgetPreference(){
+  remembered=null;
+  try{window.localStorage.removeItem(preferenceKey);}catch{}
+}
+function savePreference(root,last){
+  if(!$("rememberFolder").checked)return true;
+  if(!bareId(root)||!bareId(last))return false;
+  remembered={root,last};
+  try{window.localStorage.setItem(preferenceKey,JSON.stringify(remembered));return true;}catch{return false;}
+}
+function canResume(){
+  return !!OAUTH_CLIENT_ID&&!!remembered&&$("root").value.trim()===remembered.root;
+}
+function updateSetup(){
+  $("login").textContent=canResume()?"Continue with Google":"Connect Google Drive";
+  $("switchAccount").hidden=!canResume();
+}
+$("root").addEventListener("input",updateSetup);
+$("rememberFolder").addEventListener("change",()=>{if(!$("rememberFolder").checked)forgetPreference();updateSetup();});
+updateSetup();
 function status(s){$("status").textContent=s;}
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
 function error(e){if(e.status===401)reset("Session expired. Sign in again.");else status(e.name==="AbortError"?"":e.message||"Request failed.");}
@@ -13,18 +47,22 @@ function closePreview(){
   $("player").replaceChildren();if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;
   $("previewName").textContent="";$("previewInfo").textContent="";$("openDrive").removeAttribute("href");$("preview").hidden=true;
 }
-function reset(message=""){
+function reset(message="",discardDraft=false){
+  if(discardDraft)rootDraft="";
   authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();
-  trail=[];items=[];$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value="";
-  $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;status(message);
+  trail=[];items=[];$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
+  $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;updateSetup();status(message);
 }
-$("login").addEventListener("click",()=>{
+function startLogin(forceAccount=false){
   let root,rootInput,id;
   try{rootInput=$("root").value.trim();root=driveId(rootInput);id=(OAUTH_CLIENT_ID||$("client").value).trim();
     if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(id))throw Error("A configured Google OAuth web Client ID is required.");
     if(!window.google?.accounts?.oauth2)throw Error("Google sign-in is still loading.");}
   catch(e){status(e.message);return;}
-  const epoch=++authEpoch;$("login").disabled=true;$("logout").hidden=false;status("Waiting for Google consent…");
+  const resume=!forceAccount&&canResume();
+  const restore=remembered?.root===root?remembered.last:null;
+  rootDraft=rootInput;
+  const epoch=++authEpoch;$("login").disabled=true;$("switchAccount").disabled=true;$("logout").hidden=false;status("Waiting for Google consent…");
   const failed=()=>{if(epoch===authEpoch)reset("Sign-in was not completed. Try again.");};
   try{const oauth=google.accounts.oauth2.initTokenClient({client_id:id,scope,include_granted_scopes:false,error_callback:failed,
     callback:async response=>{
@@ -34,14 +72,28 @@ $("login").addEventListener("click",()=>{
       const controller=new AbortController(),drive=client(response.access_token,fetch.bind(window),controller.signal);session={controller,drive,root};
       timer=setTimeout(()=>reset("Session expired. Sign in again."),Math.min(seconds*1000,2147483647));
       try{const f=await drive.metadata(rootInput);if(epoch!==authEpoch)return;if(f.mimeType!==folder)throw Error("Choose a folder, not a file.");
-        $("setup").hidden=true;$("library").hidden=false;$("client").value="";$("root").value="";await navigate([f]);}
+        let path=[f];
+        if(restore&&restore!==root){
+          try{
+            const candidate=await drive.pathWithin(restore,root);
+            if(candidate[0]?.id===root&&candidate.at(-1)?.mimeType===folder)path=candidate;
+          }catch(e){if(e.status===401)throw e;}
+        }
+        if(epoch!==authEpoch)return;
+        $("setup").hidden=true;$("library").hidden=false;$("client").value="";$("root").value="";
+        await navigate(path);}
       catch(e){if(epoch===authEpoch)reset("Cannot open selected folder: "+e.message);}
     }});
-    oauth.requestAccessToken({prompt:"select_account"});}
+    oauth.requestAccessToken({prompt:resume?"":"select_account"});}
   catch{failed();}
+}
+$("login").addEventListener("click",()=>startLogin());
+$("switchAccount").addEventListener("click",()=>startLogin(true));
+$("logout").addEventListener("click",()=>{
+  forgetPreference();$("rememberFolder").checked=false;
+  reset("Signed out. Saved folder cleared. Revoke app access in your Google account settings if desired.",true);
 });
-$("logout").addEventListener("click",()=>reset("Signed out. Revoke app access in your Google account settings if desired."));
-window.addEventListener("pagehide",()=>reset());
+window.addEventListener("pagehide",()=>reset("",true));
 function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[kind(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function render(){
   const q=$("search").value.toLocaleLowerCase().trim();$("items").replaceChildren();
@@ -58,7 +110,7 @@ async function navigate(path){
   if(!session)return;const s=session,epoch=++navEpoch;
   closePreview();items=[];trail=path;breadcrumbs();$("search").value="";$("items").replaceChildren();status("Reading folder…");
   try{if(path.at(-1).capabilities?.canListChildren===false)throw Error("Google did not grant access to the folder contents.");
-    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();status(data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only");}
+    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));}
   catch(e){if(session===s&&epoch===navEpoch)error(e);}
 }
 async function show(f){
