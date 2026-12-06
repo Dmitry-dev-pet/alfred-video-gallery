@@ -1,10 +1,19 @@
-export function driveId(input) {
+export function driveRef(input) {
   const s=String(input??"").trim();
-  if(/^[A-Za-z0-9_-]{10,150}$/.test(s)) return s;
-  const m=s.match(/^https:\/\/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|file\/d\/)([A-Za-z0-9_-]{10,150})(?:\/(?:view|edit))?\/?(?:[?#].*)?$/);
+  if(/^[A-Za-z0-9_-]{10,150}$/.test(s)) return {id:s};
+  const m=s.match(/^https:\/\/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|file\/d\/)([A-Za-z0-9_-]{10,150})(?:\/(?:view|edit))?\/?(?:\?([^#]*))?(?:#.*)?$/);
   if(!m) throw Error("Enter a Drive folder/file link or ID.");
-  return m[1];
+  let resourceKey;
+  for(const param of (m[2]||"").split("&")){
+    const [name,...parts]=param.split("=");
+    if(decodeURIComponent(name).toLowerCase()!=="resourcekey")continue;
+    const value=decodeURIComponent(parts.join("="));
+    if(resourceKey!==undefined||!/^[A-Za-z0-9_-]{1,256}$/.test(value))throw Error("Invalid Drive resource key.");
+    resourceKey=value;
+  }
+  return resourceKey===undefined?{id:m[1]}:{id:m[1],resourceKey};
 }
+export function driveId(input){return driveRef(input).id;}
 
 export function kind(f) {
   if(["video/mp4","video/webm","video/ogg"].includes(f.mimeType))return "video";
@@ -19,27 +28,45 @@ export function previewable(f,limit=64*1024*1024){
 }
 
 export function driveLink(f){
-  return f.mimeType==="application/vnd.google-apps.folder"?"https://drive.google.com/drive/folders/"+driveId(f.id):"https://drive.google.com/file/d/"+driveId(f.id)+"/view";
+  const url=f.mimeType==="application/vnd.google-apps.folder"?"https://drive.google.com/drive/folders/"+driveId(f.id):"https://drive.google.com/file/d/"+driveId(f.id)+"/view";
+  return /^[A-Za-z0-9_-]{1,256}$/.test(f.resourceKey||"")?url+"?resourcekey="+encodeURIComponent(f.resourceKey):url;
 }
 
 export function client(token,fetcher,signal){
   const base="https://www.googleapis.com/drive/v3/files",folder="application/vnd.google-apps.folder",shortcut="application/vnd.google-apps.shortcut";
-  const fields="id,name,mimeType,size,modifiedTime,parents,trashed,capabilities(canDownload,canListChildren)";
-  async function get(path,params,requestSignal=signal){
+  const fields="id,name,mimeType,size,modifiedTime,parents,trashed,driveId,resourceKey,capabilities(canDownload,canListChildren)";
+  const resourceKeys=new Map();
+  function remember(f){
+    const id=driveId(f.id);
+    if(f.resourceKey!==undefined){
+      if(!/^[A-Za-z0-9_-]{1,256}$/.test(f.resourceKey))throw Error("Invalid Drive resource key.");
+      resourceKeys.set(id,f.resourceKey);
+    }
+    const key=resourceKeys.get(id);
+    return key?{...f,resourceKey:key}:f;
+  }
+  async function get(path,params,requestSignal=signal,referenced=[]){
     const query=Object.entries(params).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&");
-    const r=await fetcher(base+path+"?"+query,{method:"GET",headers:{Authorization:"Bearer "+token},credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:requestSignal});
+    const headers={Authorization:"Bearer "+token};
+    const pairs=[...new Set(referenced)].filter(id=>resourceKeys.has(id)).map(id=>id+"/"+resourceKeys.get(id));
+    if(pairs.length)headers["X-Goog-Drive-Resource-Keys"]=pairs.join(",");
+    const r=await fetcher(base+path+"?"+query,{method:"GET",headers,credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:requestSignal});
     if(!r.ok){const e=Error(r.status===401?"Session expired. Sign in again.":r.status===403?"Google denied read access.":r.status===404?"File unavailable.":"Drive error "+r.status);e.status=r.status;throw e;}return r;
   }
-  async function metadata(id){
-    id=driveId(id);const f=await(await get("/"+id,{fields,supportsAllDrives:"true"})).json();
-    if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return f;
+  async function metadata(input){
+    const ref=remember(driveRef(input)),id=ref.id;
+    const f=await(await get("/"+id,{fields,supportsAllDrives:"true"},signal,[id])).json();
+    if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return remember(f);
   }
-  async function list(id){
-    id=driveId(id);let next,incomplete=false;const seen=new Set(),files=new Map();
+  async function list(input){
+    const f=await metadata(input),id=f.id;
+    if(f.mimeType!==folder||f.capabilities?.canListChildren===false)throw Error("Folder cannot be listed.");
+    const driveIdParam=f.driveId?driveId(f.driveId):null;
+    let next,incomplete=false;const seen=new Set(),files=new Map();
     do{
-      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:"user",...(next?{pageToken:next}:{})})).json();
+      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},signal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
       incomplete||=data.incompleteSearch===true;
-      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut)files.set(f.id,f);
+      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut)files.set(f.id,remember(f));
       next=data.nextPageToken;if(next&&seen.has(next))throw Error("Repeated Drive page.");if(next)seen.add(next);
     }while(next);
     return {files:[...files.values()],incomplete};
@@ -56,7 +83,7 @@ export function client(token,fetcher,signal){
   }
   async function media(f,requestSignal=signal,limit=64*1024*1024){
     if(!previewable(f,limit))throw Error("Use the Drive viewer.");
-    const r=await get("/"+driveId(f.id),{alt:"media",supportsAllDrives:"true"},requestSignal);
+    const ref=remember(f);const r=await get("/"+driveId(ref.id),{alt:"media",supportsAllDrives:"true"},requestSignal,[ref.id]);
     const mime=(r.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
     if(mime&&mime!=="application/octet-stream"&&mime!==f.mimeType)throw Error("Unexpected media type.");
     const size=Number(f.size),declared=r.headers.get("content-length");

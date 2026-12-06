@@ -4,7 +4,7 @@ A generic, browser-only, read-only viewer for video and media archives on Google
 
 ## Features (MVP review candidate)
 
-- Browse nested folders, filter file names, and open items by Drive link or ID within the selected folder.
+- Browse nested folders, filter file names, and open items by Drive link or ID within the selected folder (direct-ID ancestry verification is bounded to 64 parent edges).
 - Preview small supported images, audio and video; open larger or unsupported files in Drive.
 - No backend, database, analytics, media duplication or Drive write operations.
 - Static site in `docs/`. One app-owned public OAuth web Client ID is configured for visitors after approved setup.

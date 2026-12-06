@@ -2,7 +2,7 @@ import {driveId,kind,previewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
-let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
+let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
 function status(s){$("status").textContent=s;}
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
@@ -19,8 +19,8 @@ function reset(message=""){
   $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;status(message);
 }
 $("login").addEventListener("click",()=>{
-  let root,id;
-  try{root=driveId($("root").value);id=(OAUTH_CLIENT_ID||$("client").value).trim();
+  let root,rootInput,id;
+  try{rootInput=$("root").value.trim();root=driveId(rootInput);id=(OAUTH_CLIENT_ID||$("client").value).trim();
     if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(id))throw Error("A configured Google OAuth web Client ID is required.");
     if(!window.google?.accounts?.oauth2)throw Error("Google sign-in is still loading.");}
   catch(e){status(e.message);return;}
@@ -33,7 +33,7 @@ $("login").addEventListener("click",()=>{
       const seconds=Number(response.expires_in);if(!Number.isFinite(seconds)||seconds<=0){failed();return;}
       const controller=new AbortController(),drive=client(response.access_token,fetch.bind(window),controller.signal);session={controller,drive,root};
       timer=setTimeout(()=>reset("Session expired. Sign in again."),Math.min(seconds*1000,2147483647));
-      try{const f=await drive.metadata(root);if(epoch!==authEpoch)return;if(f.mimeType!==folder)throw Error("Choose a folder, not a file.");
+      try{const f=await drive.metadata(rootInput);if(epoch!==authEpoch)return;if(f.mimeType!==folder)throw Error("Choose a folder, not a file.");
         $("setup").hidden=true;$("library").hidden=false;$("client").value="";$("root").value="";await navigate([f]);}
       catch(e){if(epoch===authEpoch)reset("Cannot open selected folder: "+e.message);}
     }});
@@ -77,8 +77,9 @@ $("search").addEventListener("input",render);
 $("refresh").addEventListener("click",()=>{if(trail.length)navigate([...trail]);});
 $("closePreview").addEventListener("click",closePreview);
 $("openKnown").addEventListener("click",async()=>{
-  if(!session)return;const s=session,epoch=++navEpoch;
-  try{const path=await s.drive.pathWithin(driveId($("known").value),s.root);if(session!==s||epoch!==navEpoch)return;
+  if(!session)return;const s=session,lookup=++lookupEpoch,nav=navEpoch,preview=previewEpoch;
+  const current=()=>session===s&&lookup===lookupEpoch&&nav===navEpoch&&preview===previewEpoch;
+  try{const input=$("known").value.trim();driveId(input);const path=await s.drive.pathWithin(input,s.root);if(!current())return;
     const f=path.at(-1);if(f.mimeType===folder)await navigate(path);else await show(f);}
-  catch(e){if(session===s&&epoch===navEpoch)error(e);}
+  catch(e){if(current())error(e);}
 });
