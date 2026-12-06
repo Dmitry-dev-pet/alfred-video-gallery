@@ -53,6 +53,12 @@ async function resumeTests(assert,appSource,impl){
     await a.login();assert(a.prompts[0]===""&&a.lookups.length===1&&a.lookups[0][0]===sub.id&&a.listed[0]===sub.id);
     a.expire();assert(a.$("library").hidden&&a.$("root").value===root.id&&values.has(key));
   });
+  await check("up navigation returns to parent and updates folder memory",async()=>{
+    storage.setItem(key,JSON.stringify({root:root.id,last:sub.id}));const a=mount();await a.login();
+    assert(!a.$("up").hidden&&a.$("folderTitle").textContent==="Child");
+    a.$("up").click();await flush();
+    assert(a.$("up").hidden&&a.$("folderTitle").textContent==="Root"&&values.get(key)===JSON.stringify({root:root.id,last:root.id}));
+  });
   await check("account switch explicitly chooses another account",async()=>{
     const a=mount();assert(!a.$("switchAccount").hidden);await a.login("switchAccount");assert(a.prompts[0]==="select_account");
   });

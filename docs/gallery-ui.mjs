@@ -1,9 +1,10 @@
-import {kind,previewable} from "./drive.mjs";
+import {previewable} from "./drive.mjs";
 const folder="application/vnd.google-apps.folder";
 const MiB=1024*1024;
 export const thumbnailLimit=8*MiB;
 export function category(f){
-  return f.mimeType===folder?"folder":kind(f)||"document";
+  const mime=String(f.mimeType||"");
+  return mime===folder?"folder":mime.startsWith("video/")?"video":mime.startsWith("audio/")?"audio":mime.startsWith("image/")?"img":"document";
 }
 export function selectItems(items,query="",filter="all",sort="name"){
   const q=String(query).trim().toLocaleLowerCase();
@@ -19,10 +20,10 @@ export function selectItems(items,query="",filter="all",sort="name"){
 }
 // Explicit user action only; no external thumbnail URLs or automatic downloads.
 // Bound each request to at most eight files, 32 MiB total and 24 cached covers per folder.
-export function thumbnailBatch(visible,cached){
+export function thumbnailBatch(visible,cached,failed=new Set()){
   const files=[];let total=0;
   for(const f of visible){
-    if(cached.has(f.id)||!["video","img"].includes(category(f))||!previewable(f,thumbnailLimit))continue;
+    if(cached.has(f.id)||failed.has(f.id)||!["video","img"].includes(category(f))||!previewable(f,thumbnailLimit))continue;
     if(files.length>=8||cached.size+files.length>=24)break;
     const size=Number(f.size);if(total+size>32*MiB)continue;
     files.push(f);total+=size;

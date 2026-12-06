@@ -4,7 +4,7 @@ import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.m
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
-let coverEpoch=0,coverAbort=null;const covers=new Map();
+let coverEpoch=0,coverAbort=null;const covers=new Map(),failedCovers=new Set();
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
 $("filter").value="all";$("sort").value="name";
 const preferenceKey="alfred-video-gallery.folder.v1";
@@ -97,11 +97,11 @@ $("logout").addEventListener("click",()=>{
   reset("Signed out. Saved folder cleared. Revoke app access in your Google account settings if desired.",true);
 });
 window.addEventListener("pagehide",()=>reset("",true));
-function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[kind(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
+function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
 function render(){
   const visible=visibleItems();$("items").replaceChildren();$("itemCount").textContent=visible.length+" of "+items.length+" items";
-  $("thumbnails").disabled=!!coverAbort||thumbnailBatch(visible,covers).length===0;
+  $("thumbnails").disabled=!!coverAbort||thumbnailBatch(visible,covers,failedCovers).length===0;
   for(const f of visible){
     const type=category(f),b=el("button");b.type="button";b.className="tile "+type;
     const symbol=el("span",({folder:"▰",video:"▶",audio:"♫",img:"▧",document:"□"})[type]);symbol.className="symbol";symbol.setAttribute("aria-hidden","true");
@@ -116,7 +116,7 @@ function breadcrumbs(){
 }
 function clearCovers(){
   coverEpoch++;coverAbort?.abort();coverAbort=null;
-  for(const url of covers.values())URL.revokeObjectURL(url);covers.clear();
+  for(const url of covers.values())URL.revokeObjectURL(url);covers.clear();failedCovers.clear();
   $("thumbnails").disabled=true;
 }
 // Decode only a bounded local blob; revoke the source and dispose the decoder on every path.
@@ -145,7 +145,7 @@ function coverBlob(chunks,f,signal){
 }
 async function loadCovers(){
   if(!session||coverAbort)return;
-  const batch=thumbnailBatch(visibleItems(),covers);if(!batch.length)return;
+  const batch=thumbnailBatch(visibleItems(),covers,failedCovers);if(!batch.length)return;
   const s=session,epoch=++coverEpoch,controller=new AbortController();coverAbort=controller;
   const current=()=>session===s&&epoch===coverEpoch&&!controller.signal.aborted;
   $("thumbnails").disabled=true;status("Loading small media covers…");let loaded=0;
@@ -154,7 +154,7 @@ async function loadCovers(){
       if(!current())return;
       try{const chunks=await s.drive.media(f,controller.signal,thumbnailLimit);if(!current())return;
         const blob=await coverBlob(chunks,f,controller.signal);if(!current())return;covers.set(f.id,URL.createObjectURL(blob));loaded++;
-      }catch(e){if(!current())return;if(e.status===401){error(e);return;}}
+      }catch(e){if(!current())return;if(e.status===401){error(e);return;}failedCovers.add(f.id);}
     }
     if(current())status(loaded+" of "+batch.length+" covers loaded · "+items.length+" items · read-only");
   }finally{if(current()){coverAbort=null;render();}}

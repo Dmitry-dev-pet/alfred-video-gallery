@@ -10,6 +10,8 @@ const doc=make("doc00000001","Notes","application/pdf");
 const files=[second,doc,audio,first,folder];
 test("type filters, natural names and stable folder-first sorts",()=>{
   assert.equal(category(doc),"document");
+  assert.equal(category(make("mov00000001","MOV","video/quicktime")),"video");
+  assert.equal(category(make("image000001","SVG","image/svg+xml")),"img");
   assert.deepEqual(selectItems(files).map(f=>f.id),[folder,first,second,doc,audio].map(f=>f.id));
   assert.deepEqual(selectItems(files,"CLIP","video","date"),[second,first]);
   assert.deepEqual(selectItems(files,"","video","size"),[second,first]);
@@ -22,6 +24,8 @@ test("cover batches are bounded and never include unsupported, oversized, denied
   const eight=Array.from({length:12},(_,i)=>make("cover"+i,"Cover "+i,"video/mp4",thumbnailLimit));
   assert.equal(thumbnailBatch(eight,new Map()).length,4);
   const tiny=eight.map(f=>({...f,size:"1"}));assert.equal(thumbnailBatch(tiny,new Map()).length,8);
+  assert.equal(thumbnailBatch(tiny,new Map(),new Set(tiny.slice(0,8).map(f=>f.id))).length,4);
+  assert.deepEqual(thumbnailBatch([make("mov00000001","MOV","video/quicktime"),make("image000001","SVG","image/svg+xml")],new Map()),[]);
   assert.equal(thumbnailBatch(tiny,new Map(Array.from({length:23},(_,i)=>["old"+i,"blob:mock"]))).length,1);
   assert.deepEqual(thumbnailBatch([folder,audio,doc,{...first,size:String(thumbnailLimit+1)},{...second,capabilities:{canDownload:false}},first],new Map([[first.id,"blob:mock"]])),[]);
 });
