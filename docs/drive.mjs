@@ -73,7 +73,7 @@ export function client(token,fetcher,signal){
     do{
       const data=await(await get("",{q:"'"+id+"' in parents and trashed = false"+(exactName?" and name = 'catalog.json'":""),fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
       incomplete||=data.incompleteSearch===true;
-      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut&&(!exactName||f.name===exactName))files.set(f.id,remember(f));
+      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&(exactName?f.name===exactName:f.mimeType!==shortcut))files.set(f.id,remember(f));
       next=data.nextPageToken;if(next&&seen.has(next))throw Error("Repeated Drive page.");if(next)seen.add(next);
     }while(next);
     return {files:[...files.values()],incomplete};

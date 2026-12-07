@@ -239,11 +239,12 @@ function paintSelection(v,file){
 function renderHistory(){
   const p=activeProject?.p,lang=$("languageSelect").value;
   $("projectExports").replaceChildren();
-  const history=(p?.history.filter(v=>v.language===lang)||[]).sort((a,b)=>b.version.localeCompare(a.version,undefined,{numeric:true}));
+  const available=new Set(p?.current.map(v=>v.language)||[]);
+  const history=(p?.history.filter(v=>v.language===lang||!available.has(v.language))||[]).sort((a,b)=>Number(b.language===lang)-Number(a.language===lang)||a.language.localeCompare(b.language)||b.version.localeCompare(a.version,undefined,{numeric:true}));
   $("historyLabel").textContent="История версий"+(history.length?" · "+history.length:"");
   $("historyView").hidden=!history.length;
   for(const v of history){
-    const button=el("button");button.type="button";button.append(el("strong",v.version),el("small",durationLabel(v.ref.duration_s)||v.ref.filename));
+    const button=el("button");button.type="button";button.append(el("strong",v.language.toUpperCase()+" · "+v.version),el("small",durationLabel(v.ref.duration_s)||v.ref.filename));
     button.setAttribute("aria-pressed",String(v===selectedVariant));button.addEventListener("click",()=>selectVariant(v));$("projectExports").append(button);
   }
 }
@@ -316,7 +317,9 @@ async function openMaterials(entry,button){
     if(!declared.length)$("materialFiles").append(el("p","Материалы этой версии не указаны отдельно в JSON."));
     const more=el("button","Файлы раздела");more.type="button";more.addEventListener("click",async()=>{
       if(!current()||more.disabled)return;more.disabled=true;
-      try{const result=await s.drive.list(entry.file.id,controller.signal,p.p.project.id);if(!current())return;$("materialFiles").replaceChildren();
+      try{const path=await s.drive.pathWithin(entry.file.id,s.root,controller.signal);if(!current())return;
+        if(path.at(-1)?.id!==entry.file.id||path.at(-2)?.id!==p.p.project.id||path.at(-1)?.name!==entry.name)throw Error("Раздел перемещён.");
+        const result=await s.drive.list(entry.file.id,controller.signal,p.p.project.id);if(!current())return;$("materialFiles").replaceChildren();
         for(const f of selectItems(result.files,"","all","name")){if(category(f)==="folder"){const link=el("a",f.name);link.href=driveLink(f);link.target="_blank";link.rel="noopener noreferrer";$("materialFiles").append(link);}else item(f);}
         if(!result.files.length)$("materialFiles").append(el("p","Нет файлов."));if(result.incomplete)$("materialFiles").append(el("p","Drive вернул неполный список."));folderLink();}
       catch(e){if(current()){if(e.status===401)error(e);else{more.disabled=false;$("materialFiles").append(el("p","Не удалось загрузить раздел."));}}}
@@ -325,7 +328,7 @@ async function openMaterials(entry,button){
 }
 async function navigate(path){
   if(!session||!catalogRoot)return;const s=session,epoch=++navEpoch;
-  closePreview();clearCovers();clearProject();archiveBusy=true;$("catalogView").hidden=false;$("filesView").hidden=false;$("filesView").open=true;
+  closePreview();clearCovers();clearProject();archiveLoaded=false;archiveBusy=true;$("catalogView").hidden=false;$("filesView").hidden=false;$("filesView").open=true;
   items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Чтение архива…");
   try{
     const data=await s.drive.list(path.at(-1).id,s.controller.signal,path.length>1?path.at(-2).id:null);
@@ -347,6 +350,10 @@ async function show(f,play=false){
       const path=await s.drive.pathWithin(f.id,s.root,controller.signal);if(!current())return;
       const actual=path.at(-1);
       if(path[0]?.id!==s.root||actual?.id!==f.id||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==f.parents?.[0]||(actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Файл перемещён или изменился.");
+      if(activeProject){
+        const categoryPath=path.at(-2),projectPath=path.at(-3),expectedProject=activeProject.p.project;
+        if(categoryPath?.id!==f.parents?.[0]||categoryPath.parents?.length!==1||categoryPath.parents[0]!==expectedProject.id||projectPath?.id!==expectedProject.id||!activeProject.p.folders.some(x=>x.file.id===categoryPath.id&&x.name===categoryPath.name))throw Error("Файл больше не находится в выбранном проекте.");
+      }
       f={...actual,expectedSha256:f.expectedSha256};
     }
     $("openDrive").href=driveLink(f);
@@ -368,7 +375,7 @@ $("backCatalog").addEventListener("click",backToCatalog);
 $("playPreferred").addEventListener("click",()=>{if(activeProject&&selectedVideo)return show(selectedVideo,true);});
 $("languageSelect").addEventListener("change",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);$("historyView").open=false;if(v)return selectVariant(v);});
 $("returnCurrent").addEventListener("click",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);if(v)return selectVariant(v);});
-$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate([catalogRoot]);if(!$("filesView").open&&!$("catalogView").hidden&&!activeProject){closePreview();clearCovers();}});
+$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate(trail.length&&trail[0].id===catalogRoot.id?[...trail]:[catalogRoot]);if(!$("filesView").open&&!$("catalogView").hidden&&!activeProject){closePreview();clearCovers();}});
 $("search").addEventListener("input",render);
 $("filter").addEventListener("change",render);
 $("sort").addEventListener("change",render);

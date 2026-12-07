@@ -86,7 +86,7 @@ export async function readIndexedProject(drive,root,row,signal){
     const prior=raw.current[v.language]?.previous||raw.current[v.language]?.parent;
     try{const r=ref(prior);if(history.length<240&&!seen.has(r.drive_id)){seen.add(r.drive_id);history.push({language:v.language,version:str(prior.version,80)?prior.version:"Предыдущая",ref:r,materials:{}});}}catch{}
   }
-  const stale=doc.sha256!==row.manifest.sha256||doc.bytes!==row.manifest.bytes||row.title!==raw.title||current.length!==row.current.length||current.some(v=>!row.current.some(x=>x.language===v.language&&x.version===v.version&&x.ref.drive_id===v.ref.drive_id&&x.ref.filename===v.ref.filename&&x.ref.sha256===v.ref.sha256&&x.ref.bytes===Number(v.file.size)&&x.ref.duration_s===v.ref.duration_s&&x.ref.modified_at===v.file.modifiedTime));
+  const stale=doc.sha256!==row.manifest.sha256||doc.bytes!==row.manifest.bytes||row.title!==raw.title||current.length!==row.current.length||current.some(v=>!row.current.some(x=>x.language===v.language&&x.version===v.version&&x.ref.drive_id===v.ref.drive_id&&x.ref.filename===v.ref.filename&&x.ref.sha256===v.ref.sha256&&x.ref.bytes===Number(v.file.size)&&x.ref.duration_s===v.ref.duration_s&&date(x.ref.modified_at)===Date.parse(v.file.modifiedTime)));
   return {project,title:raw.title,description:str(raw.description,2000)?raw.description:"",folders,current,history,exportParent:raw.folders["07_Exports"],stale};
 }
 export async function resolveIndexedVariant(drive,p,v,signal){return checkedReference(drive,v.ref,p.exportParent,videos,signal);}

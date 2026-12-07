@@ -32,7 +32,7 @@ test("Index only, export-date order, RU preference and strict duplicate/format c
 test("Selected project resolves declared variants, not folder contents, and reads history lazily",async()=>{
   const f=fixture(),row=parseIndex(wrap(f.row))[0];
   const p=await readIndexedProject(f.drive,root.id,row,{});
-  assert.equal(p.stale,false);assert.equal(defaultLanguage(p.current),"ru");assert.equal(p.current.find(v=>v.language==="ru").file.id,f.ru.id);
+  assert.equal(p.stale,false);f.ru.modifiedTime=f.ru.modifiedTime.replace("Z",".000Z");assert.equal((await readIndexedProject(f.drive,root.id,row,{})).stale,false);assert.equal(defaultLanguage(p.current),"ru");assert.equal(p.current.find(v=>v.language==="ru").file.id,f.ru.id);
   assert.equal(p.history[0].ref.drive_id,f.old.id);assert.ok(!f.reads.includes(f.old.id));
   assert.equal((await resolveIndexedVariant(f.drive,p,p.history[0],{})).id,f.old.id);
   assert.ok(!f.reads.some(v=>v.startsWith("media:")));

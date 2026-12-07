@@ -27,16 +27,16 @@ async function exercise(assert,appSource,impl,ui,index){
   const dirs=roles.map((name,i)=>({id:"category000"+i,name,mimeType:folder,parents:[project.id]}));
   const manifest={id:"manifest00001",name:"project.json",mimeType:"application/json",parents:[dirs[5].id]};
   const make=(id,name)=>({id,name,mimeType:"video/mp4",size:"3",sha256Checksum:"a".repeat(64),modifiedTime:"2026-01-02T10:00:00Z",parents:[dirs[6].id],capabilities:{canDownload:true}});
-  const ru=make("video0000001","story_ru_v3.mp4"),en=make("video0000002","story_en_v2.mp4"),old=make("video0000003","story_ru_v1.mp4");
+  const ru=make("video0000001","story_ru_v3.mp4"),en=make("video0000002","story_en_v2.mp4"),old=make("video0000003","story_ru_v1.mp4"),historicalPt=make("video0000004","story_pt_v1.mp4");
   const reference=f=>({drive_id:f.id,filename:f.name,sha256:f.sha256Checksum,bytes:3,duration_s:42});
   const current={en:{version:"V2",export:reference(en)},ru:{version:"V3",export:reference(ru)}};
-  const raw={schema:"alfred.reel-project/1",project_id:"story",title:"Story",project_folder_id:project.id,folders:Object.fromEntries(dirs.map(f=>[f.name,f.id])),current,history:{ru:[{version:"V1",export:reference(old)}]}};
+  const raw={schema:"alfred.reel-project/1",project_id:"story",title:"Story",project_folder_id:project.id,folders:Object.fromEntries(dirs.map(f=>[f.name,f.id])),current,history:{ru:[{version:"V1",export:reference(old)}],pt:[{version:"V1",export:reference(historicalPt)}]}};
   const row={project_id:"story",title:"Story",project_folder_id:project.id,manifest:{drive_id:manifest.id,filename:"project.json",bytes:500,sha256:"b".repeat(64)},current:Object.fromEntries(Object.entries(current).map(([k,v])=>[k,{...v,export:{...v.export,modified_at:ru.modifiedTime}}])),latest_export_at:ru.modifiedTime};
-  const records=new Map([root,project,...dirs,manifest,ru,en,old].map(f=>[f.id,f]));
-  let scans=0,indexReads=0,mediaReads=0,plays=0,oauthDone,late=null,move=false,failIndex=false;
+  const records=new Map([root,project,...dirs,manifest,ru,en,old,historicalPt].map(f=>[f.id,f]));
+  let scans=0,indexReads=0,mediaReads=0,plays=0,oauthDone,late=null,move=false,movedCategory=false,failIndex=false,lateArchive=null;
   const drive={metadata:async id=>records.get(id),catalog:async()=>{indexReads++;if(failIndex)throw Error("missing catalog.json");return {value:{schema:"alfred.reel-catalog/1",projects:[row]}};},
-    pathWithin:async id=>{if(id===manifest.id){if(late)await late.promise;return [root,project,dirs[5],manifest];}if(move)throw Error("outside");return [root,project,dirs[6],records.get(id)];},
-    jsonDocument:async()=>({value:raw,bytes:500,sha256:row.manifest.sha256}),list:async()=>{scans++;return {files:[project],incomplete:false}},media:async()=>{mediaReads++;return [new Uint8Array([1,2,3])];}};
+    pathWithin:async id=>{if(id===manifest.id){if(late)await late.promise;return [root,project,dirs[5],manifest];}if(move)throw Error("outside");if(movedCategory)return [root,{id:"otherProject01",mimeType:folder},{...dirs[6],parents:["otherProject01"]},records.get(id)];return [root,project,dirs[6],records.get(id)];},
+    jsonDocument:async()=>({value:raw,bytes:500,sha256:row.manifest.sha256}),list:async id=>{scans++;if(lateArchive&&id===project.id)await lateArchive.promise;return {files:id===root.id?[project]:[old],incomplete:false}},media:async()=>{mediaReads++;return [new Uint8Array([1,2,3])];}};
   const scope="https://www.googleapis.com/auth/drive.readonly";
   const google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:({callback})=>({requestAccessToken:()=>{oauthDone=callback({access_token:"mock",scope,expires_in:3600});}})}}};
   const window={google,scrollY:0,scrollTo:(x,y)=>{window.scrollY=y;},requestAnimationFrame:f=>f(),addEventListener(){}};
@@ -51,14 +51,16 @@ async function exercise(assert,appSource,impl,ui,index){
   assert.ok($("projectMeta").textContent.includes("V2"));assert.equal(mediaReads,0);
   await $("playPreferred").click();assert.equal(mediaReads,1);assert.equal(plays,1);
   $("languageSelect").value="ru";await $("languageSelect").handlers.change();
-  $("historyView").open=true;await $("projectExports").children[0].click();assert.ok($("projectMeta").textContent.includes("V1"));assert.equal(mediaReads,1);
+  $("historyView").open=true;assert.equal($("projectExports").children.length,2);assert.ok($("projectExports").children[1].children[0].textContent.includes("PT"));await $("projectExports").children[1].click();assert.ok($("projectMeta").textContent.includes("PT"));await $("returnCurrent").click();await $("projectExports").children[0].click();assert.ok($("projectMeta").textContent.includes("V1"));assert.equal(mediaReads,1);
   await $("returnCurrent").click();assert.ok($("projectMeta").textContent.includes("V3"));
   move=true;await $("playPreferred").click();assert.equal(mediaReads,1);assert.ok(!$("openDrive").href);move=false;
+  movedCategory=true;await $("playPreferred").click();assert.equal(mediaReads,1);assert.ok(!$("openDrive").href);movedCategory=false;
   $("backCatalog").click();assert.equal(window.scrollY,321);assert.equal(document.activeElement,card());assert.equal(indexReads,1);assert.equal(scans,0);
   let release;late={promise:new Promise(r=>{release=r;})};const pending=card().click();$("backCatalog").click();release();await pending;late=null;
   assert.ok($("projectView").hidden&&!$("catalogView").hidden);assert.equal(mediaReads,1);
   $("filesView").open=true;await $("filesView").handlers.toggle();assert.equal(scans,1);assert.equal(indexReads,1);
-  failIndex=true;await $("catalogRefresh").click();assert.equal(scans,1);assert.equal($("catalogCards").children.length,0);assert.ok($("catalogNotice").textContent.includes("missing catalog.json"));
+  let finishArchive;lateArchive={promise:new Promise(r=>{finishArchive=r;})};const pendingArchive=$("items").children[0].click();await card().click();finishArchive();await pendingArchive;lateArchive=null;$("backCatalog").click();$("filesView").open=true;await $("filesView").handlers.toggle();assert.equal(scans,3);assert.equal($("items").children[0].children[1].textContent,old.name);
+  failIndex=true;await $("catalogRefresh").click();assert.equal(scans,3);assert.equal($("catalogCards").children.length,0);assert.ok($("catalogNotice").textContent.includes("missing catalog.json"));
   $("logout").click();assert.ok($("library").hidden&&$("projectView").hidden&&$("catalogCards").children.length===0);
 }
 test("JSON-first sign-in, current-language playback, lazy history/archive, stale responses and scroll restoration",async()=>{
