@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {catalogCandidates,readCatalogPage,filterCatalog,catalogTitle,displayTitle,exportLanguage,exportVersion,exportOptions,projectLanguages} from "../docs/catalog-ui.mjs";
+import {catalogCandidates,readCatalogPage,filterCatalog,catalogTitle,displayTitle,exportLanguage,exportVersion,exportOptions,projectLanguages,declaredVariant,languageOf,versionOf} from "../docs/catalog-ui.mjs";
 import {namedPoster} from "../docs/project-ui.mjs";
 const folder="application/vnd.google-apps.folder";
 const root={id:"archive000001",name:"Archive",mimeType:folder};
@@ -57,4 +57,11 @@ test("Explicit filename language and version tokens only; preserve unknown and p
   const p={preferred:ru,exports:[en,u,ru]};
   assert.equal(exportLanguage(en),"en");assert.equal(exportLanguage(ru),"ru");assert.equal(exportLanguage(u),"und");assert.equal(exportLanguage({...u,name:"story_ru_en.mp4"}),"und");
   assert.equal(exportVersion(en),"V12");assert.equal(exportVersion(u),"");assert.deepEqual(projectLanguages(p),["en","ru","und"]);assert.deepEqual(exportOptions(p,"all"),[ru,en,u]);assert.deepEqual(exportOptions(p,"en"),[en]);assert.deepEqual(exportOptions(p,"und"),[u]);
+});
+
+test("Each language prioritizes its declared current version; older variants stay selectable",()=>{
+  const ru={...vid,id:"russian00001",name:"story_ru_v7.mp4"},en={...vid,id:"english00001",name:"story_v4.mp4"},older={...vid,id:"english00002",name:"story_en_v3.mp4"};
+  const p={preferred:ru,exports:[older,en,ru],declaredExports:[{language:"ru",version:"V7",file:ru},{language:"en",version:"V4",file:en}]};
+  assert.deepEqual(projectLanguages(p),["en","ru"]);assert.equal(languageOf(p,en),"en");assert.equal(versionOf(p,en),"V4");assert.equal(declaredVariant(p,older),null);
+  assert.deepEqual(exportOptions(p,"en"),[en,older]);assert.deepEqual(exportOptions(p,"all"),[ru,en,older]);
 });

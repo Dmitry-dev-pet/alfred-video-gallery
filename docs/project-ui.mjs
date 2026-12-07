@@ -28,7 +28,8 @@ export function manifestSummary(raw){
   if(!plain(raw))throw Error("Expected a JSON object.");
   const c=plain(raw.current)?raw.current:{},l=plain(raw.latest)?raw.latest:{};
   const e=plain(raw.latest_export)?raw.latest_export:plain(c.export)?c.export:plain(l.export)?l.export:{};
-  return {title:scalar(raw.title,raw.name,raw.project_title),description:scalar(raw.description,raw.summary),version:scalar(raw.current_version,raw.latest_version,raw.version,c.version,l.version),status:scalar(raw.status,raw.stage,c.status),language:scalar(raw.language,raw.lang,c.language),duration:scalar(raw.duration_seconds,c.duration_seconds,l.duration_seconds),notes:[raw.notes,raw.review_notes,raw.remarks].find(v=>typeof v==="string"&&v.trim()&&v.length<=2000)||"",ref:scalar(e.drive_file_id,e.drive_id,e.file_id,e.id,raw.latest_export_id,typeof raw.latest_export==="string"?raw.latest_export:undefined)};
+  const variants=raw.schema==="alfred.reel-project/1"?Object.entries(c).filter(([lang,v])=>/^[a-z]{2}(?:-[a-z]{2})?$/.test(lang)&&plain(v)&&plain(v.export)).slice(0,24).map(([language,v])=>({language,version:scalar(v.version),status:scalar(v.status),duration:scalar(v.export.duration_s,v.export.duration_seconds),ref:scalar(v.export.drive_id,v.export.drive_file_id,v.export.file_id,v.export.id),filename:scalar(v.export.filename)})).filter(v=>v.ref):[];
+  return {variants,title:scalar(raw.title,raw.name,raw.project_title),description:scalar(raw.description,raw.summary),version:scalar(raw.current_version,raw.latest_version,raw.version,c.version,l.version),status:scalar(raw.status,raw.stage,c.status),language:scalar(raw.language,raw.lang,c.language),duration:scalar(raw.duration_seconds,c.duration_seconds,l.duration_seconds),notes:[raw.notes,raw.review_notes,raw.remarks].find(v=>typeof v==="string"&&v.trim()&&v.length<=2000)||"",ref:scalar(e.drive_file_id,e.drive_id,e.file_id,e.id,raw.latest_export_id,typeof raw.latest_export==="string"?raw.latest_export:undefined)};
 }
 export async function inspectProject(drive,root,files,signal){
   const folders=projectFolders(files);if(!folders)return null;
@@ -48,5 +49,15 @@ export async function inspectProject(drive,root,files,signal){
   // Only match already listed exports. Never follow arbitrary IDs or URLs from untrusted JSON.
   const matches=manifest?.ref?exports.filter(f=>f.id===manifest.ref||f.name===manifest.ref):[];
   if(manifest?.ref&&matches.length!==1)issues.push("Declared export not uniquely found; use Open by link");
-  return {folders,exports,manifest,manifestFile,poster:namedPoster(files)||namedPoster(projectFiles)||namedPoster(exportFiles),preferred:matches.length===1?matches[0]:exports[0]||null,selection:matches.length===1?"Declared export":"Most recently modified listed export",issues};
+  const declared=[];
+  for(const v of manifest?.variants||[]){
+    const listed=exports.filter(f=>f.id===v.ref&&(!v.filename||f.name===v.filename));
+    if(listed.length===1)declared.push({...v,file:listed[0]});
+    else issues.push("Declared "+v.language.toUpperCase()+" export not uniquely found; use Open by link");
+  }
+  const counts=new Map();
+  for(const v of declared)counts.set(v.file.id,(counts.get(v.file.id)||0)+1);
+  const declaredExports=declared.filter(v=>counts.get(v.file.id)===1);
+  if(declaredExports.length!==declared.length)issues.push("Ambiguous declared languages for the same export");
+  return {folders,exports,manifest,manifestFile,declaredExports,poster:namedPoster(files)||namedPoster(projectFiles)||namedPoster(exportFiles),preferred:matches.length===1?matches[0]:declaredExports[0]?.file||exports[0]||null,selection:matches.length===1?"Declared export":declaredExports.length?"Declared language variant":"Most recently modified listed export",issues};
 }

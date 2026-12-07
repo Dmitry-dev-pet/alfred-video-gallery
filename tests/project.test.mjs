@@ -36,3 +36,19 @@ test("Cancelled project inspection cannot return private metadata",async()=>{
   const signal={aborted:false};const drive={list:async()=>{signal.aborted=true;return {files:[],incomplete:false}}};
   await assert.rejects(inspectProject(drive,root,folders,signal));
 });
+
+test("Recognized multilingual manifest binds each declared current export to an exact listed ID and filename",async()=>{
+  const ru={...v1,name:"story_ru_v19.mp4"},en={...v2,name:"story_en_v5.mp4"};
+  const newer={...v2,id:"export0000003",name:"story_en_v4.mp4",modifiedTime:"2026-01-03"};
+  let data={schema:"alfred.reel-project/1",title:"Example",status:"private_review",current:{ru:{version:"V19",status:"review",export:{drive_id:ru.id,filename:ru.name,duration_s:84.25}},en:{version:"V5",status:"review",export:{drive_id:en.id,filename:en.name,duration_s:70.875}}}};
+  const reads=[];
+  const drive={list:async id=>{reads.push(id);return {files:id===folders[6].id?[newer,en,ru]:[manifest],incomplete:false}},manifest:async()=>data};
+  let p=await inspectProject(drive,root,folders,{aborted:false});
+  assert.equal(p.selection,"Declared language variant");assert.equal(p.preferred.id,ru.id);assert.equal(p.declaredExports.length,2);
+  assert.deepEqual(p.declaredExports.map(v=>[v.language,v.version,v.duration,v.file.id]),[["ru","V19","84.25",ru.id],["en","V5","70.875",en.id]]);
+  data.current.en.export.filename="other.mp4";
+  p=await inspectProject(drive,root,folders,{aborted:false});assert.equal(p.declaredExports.length,1);assert.ok(p.issues.some(x=>x.includes("EN")));
+  data.current.en.export={...data.current.ru.export};
+  p=await inspectProject(drive,root,folders,{aborted:false});assert.equal(p.declaredExports.length,0);assert.equal(p.preferred.id,newer.id);assert.ok(p.issues.some(x=>x.includes("Ambiguous")));
+  assert.equal(reads.length,6);
+});

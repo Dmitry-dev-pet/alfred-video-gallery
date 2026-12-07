@@ -2,7 +2,7 @@ import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
 import {projectFolders,posterLimit} from "./project-ui.mjs";
-import {catalogCandidates,readCatalogPage,readProject,catalogTitle,displayTitle,filterCatalog,standaloneProject,catalogMaxCandidates,exportLanguage,exportVersion,exportOptions,projectLanguages} from "./catalog-ui.mjs";
+import {catalogCandidates,readCatalogPage,readProject,catalogTitle,displayTitle,filterCatalog,standaloneProject,catalogMaxCandidates,exportLanguage,exportVersion,exportOptions,projectLanguages,declaredVariant,versionOf} from "./catalog-ui.mjs";
 let projectAbort=null,materialAbort=null,catalogAbort=null,catalogBusy=false,catalogRows=[],catalogQueue=[],catalogOffset=0,catalogRoot=null,activeProject=null,selectedVideo=null,catalogTruncated=false;
 const catalogCovers=new Map();
 const $=id=>document.getElementById(id);
@@ -184,7 +184,8 @@ function renderCatalog(){
     else{const fallback=el("span","No cover");fallback.className="poster-fallback";art.append(fallback);}
     if(p.preferred){const play=el("span","▶");play.className="poster-play";play.setAttribute("aria-hidden","true");art.append(play);}
     const langs=projectLanguages(p).filter(x=>x!=="und").map(x=>x.toUpperCase()).join(" / ");
-    const meta=el("span",[langs||m?.language,m?.version||exportVersion(p.preferred||{}),m?.duration?m.duration+" s":"",m?.status,p.preferred?null:"No export listed"].filter(Boolean).join(" · ")||(p.exports.length+" video"+(p.exports.length===1?"":"s")));meta.className="poster-meta";
+    const variants=(p.declaredExports||[]).map(v=>[v.language.toUpperCase(),v.version].filter(Boolean).join(" ")).join(" / ");
+    const meta=el("span",[variants||langs||m?.language,variants?"":m?.version||exportVersion(p.preferred||{}),m?.duration?m.duration+" s":"",m?.status,p.preferred?null:"No export listed"].filter(Boolean).join(" · ")||(p.exports.length+" video"+(p.exports.length===1?"":"s")));meta.className="poster-meta";
     b.append(art,el("strong",title),meta);if(m?.description){const d=el("span",m.description);d.className="poster-desc";b.append(d);}
     b.addEventListener("click",()=>openCatalogRow(row));$("catalogCards").append(b);
     if(old&&old===row.file.id)b.focus({preventScroll:true});
@@ -244,12 +245,17 @@ function languageLabel(code){return code==="und"?"Unspecified":code.toUpperCase(
 function setVideoSelection(file){
   closePreview();selectedVideo=file||null;$("versionSelect").value=file?.id||"";
   $("selectedExport").textContent=file?displayTitle(file):"No video export is listed.";
+  const p=activeProject?.p,m=p?.manifest,v=p?declaredVariant(p,file):null;
+  if(p){
+    const sameLegacy=file&&p.selection==="Declared export"&&p.preferred?.id===file.id;
+    $("projectMeta").textContent=[v?.version?"Version "+v.version:sameLegacy&&m?.version?"Version "+m.version:"",v?.language?.toUpperCase()|| (sameLegacy?m?.language:""),v?.duration?v.duration+" s":sameLegacy&&m?.duration?m.duration+" s":"",v?.status?"Declared: "+v.status:m?.status?"Project: "+m.status:"",p.exports.length?p.exports.length+" video"+(p.exports.length===1?"":"s"):"No export listed",!m?"Editorial status not recorded":null].filter(Boolean).join(" · ");
+  }
   $("playPreferred").hidden=!file;
 }
 function updateVersionOptions(preferred=null){
   const p=activeProject?.p;if(!p)return;
   const files=exportOptions(p,$("languageSelect").value||"all");$("versionSelect").replaceChildren();
-  for(const f of files){const v=exportVersion(f),o=el("option",(v?v+" · ":"")+displayTitle(f));o.value=f.id;$("versionSelect").append(o);}
+  for(const f of files){const v=versionOf(p,f),d=declaredVariant(p,f),o=el("option",(d?"Current · ":"")+(v?v+" · ":"")+displayTitle(f));o.value=f.id;$("versionSelect").append(o);}
   $("versionSelect").disabled=!files.length;
   setVideoSelection(files.find(f=>f.id===preferred?.id)||files[0]||null);
 }
@@ -274,7 +280,7 @@ function presentProject(root,p){
   const labels={Research:"Research",Voice:"Voice",Footage:"Footage",Graphics:"Graphics",Music:"Music",Project:"Scripts & subtitles"};
   for(const {role,file} of materials){const b=el("button",labels[role]||role);b.type="button";b.setAttribute("aria-pressed","false");b.addEventListener("click",()=>openMaterials(root,file,b));$("projectFolders").append(b);}
   $("projectMessage").textContent=p.issues.filter(x=>x!=="project.json not listed").join(" · ");
-  if(!m)$("projectMeta").textContent+=" · Editorial status not recorded";
+
 }
 async function renderProject(s,path,files,epoch){
   const controller=new AbortController();projectAbort=controller;

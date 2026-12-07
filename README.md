@@ -10,3 +10,5 @@ The original-files panel is secondary recovery navigation. No editor, backend, d
 
 ## Verification
 Run `node --test tests/*.test.mjs` (Node 18+). Serve static `docs/` with `python3 -m http.server 8000 --directory docs`. See [setup and release checks](docs/GALLERY_SETUP.md). The OAuth scope `drive.readonly` permits account-wide reading; the selected folder is a navigation constraint, not a Google permission boundary. Live OAuth, approved origin, real producer manifest compatibility and deployed revision require separate acceptance. No secrets or private project data belong here.
+
+The viewer recognizes the multilingual `alfred.reel-project/1` manifest: uniquely listed declared variants take priority over modification dates; historical files remain accessible. No automatic follow of unlisted manifest IDs.

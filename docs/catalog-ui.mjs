@@ -63,10 +63,20 @@ export function exportVersion(file){
   const m=String(file.name||"").match(/(?:^|[\s._-])v(\d+)(?=$|[\s._-])/i);
   return m?"V"+m[1]:"";
 }
+export function declaredVariant(project,file){
+  return file?(project.declaredExports||[]).find(v=>v.file.id===file.id)||null:null;
+}
+export function languageOf(project,file){
+  return declaredVariant(project,file)?.language||exportLanguage(file);
+}
+export function versionOf(project,file){
+  return declaredVariant(project,file)?.version||exportVersion(file);
+}
 export function exportOptions(project,language="all"){
-  const files=project.preferred?[project.preferred,...project.exports.filter(f=>f.id!==project.preferred.id)]:project.exports;
-  return files.filter(f=>language==="all"||exportLanguage(f)===language);
+  const order=[project.preferred,...(project.declaredExports||[]).map(v=>v.file),...project.exports].filter(Boolean);
+  const seen=new Set(),files=order.filter(f=>{if(seen.has(f.id))return false;seen.add(f.id);return true;});
+  return files.filter(f=>language==="all"||languageOf(project,f)===language);
 }
 export function projectLanguages(project){
-  return [...new Set(project.exports.map(exportLanguage))].sort((a,b)=>a==="und"?1:b==="und"?-1:a.localeCompare(b));
+  return [...new Set(project.exports.map(f=>languageOf(project,f)))].sort((a,b)=>a==="und"?1:b==="und"?-1:a.localeCompare(b));
 }
