@@ -2,7 +2,7 @@ import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
 import {readIndex,readIndexedCover,readIndexedProject,resolveIndexedVariant,checkedReference,indexedMaterial,defaultLanguage,durationLabel} from "./index-ui.mjs";
-let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,catalogBusy=false,catalogRows=[],catalogRoot=null,activeProject=null,selectedVideo=null,selectedVariant=null,archiveLoaded=false,archiveBusy=false,catalogScroll=0,catalogFocus=null;
+let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,catalogBusy=false,catalogReady=false,catalogRows=[],catalogRoot=null,activeProject=null,selectedVideo=null,selectedVariant=null,archiveLoaded=false,archiveBusy=false,catalogScroll=0,catalogFocus=null;
 const catalogCovers=new Map(),failedPosters=new Set();
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
@@ -59,7 +59,7 @@ function reset(message="",discardDraft=false){
   if(discardDraft)rootDraft="";
   authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();clearCatalog();
   archiveLoaded=false;archiveBusy=false;trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
-  $("library").hidden=true;$("logout").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateSetup();status(message);
+  $("library").hidden=true;$("logout").hidden=true;$("settings").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateSetup();status(message);
 }
 function startLogin(forceAccount=false){
   let root,rootInput,id;
@@ -79,7 +79,7 @@ function startLogin(forceAccount=false){
       const controller=new AbortController(),drive=client(response.access_token,fetch.bind(window),controller.signal);session={controller,drive,root};
       timer=setTimeout(()=>reset("Session expired. Sign in again."),Math.min(seconds*1000,2147483647));
       try{const f=await drive.metadata(rootInput);if(epoch!==authEpoch)return;if(f.mimeType!==folder)throw Error("Choose a folder, not a file.");
-        $("setup").hidden=true;$("library").hidden=false;$("client").value="";$("root").value="";
+        $("setup").hidden=true;$("library").hidden=false;$("settings").hidden=false;$("client").value="";$("root").value="";
         await openLibrary(f);}
       catch(e){if(epoch===authEpoch)reset("Cannot open selected folder: "+e.message);}
     }});
@@ -92,6 +92,7 @@ $("logout").addEventListener("click",()=>{
   forgetPreference();$("rememberFolder").checked=false;
   reset("Вы вышли. Сохранённая папка удалена с устройства. Доступ приложения можно отозвать в настройках Google.",true);
 });
+$("settings").addEventListener("click",()=>{reset();$("folderSettings").open=true;});
 window.addEventListener("pagehide",()=>reset("",true));
 function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
@@ -159,7 +160,7 @@ async function loadCovers(){
   }finally{if(current()){coverAbort=null;render();}}
 }
 function clearCatalog(){
-  catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogRows=[];catalogRoot=null;catalogFocus=null;catalogScroll=0;failedPosters.clear();
+  catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogReady=false;catalogRows=[];catalogRoot=null;catalogFocus=null;catalogScroll=0;failedPosters.clear();
   for(const url of catalogCovers.values())URL.revokeObjectURL(url);catalogCovers.clear();
   $("catalogView").hidden=true;$("catalogCards").replaceChildren();$("catalogNotice").textContent="";$("catalogCount").textContent="";
 }
@@ -182,7 +183,7 @@ function renderCatalog(){
     b.addEventListener("click",()=>openIndexedCard(row));$("catalogCards").append(b);
     if(old===row.folderId)b.focus({preventScroll:true});
   }
-  if(!rows.length&&!catalogBusy){const p=el("p",q?"Ничего не найдено.":"В индексе пока нет видеопроектов.");p.className="empty";$("catalogCards").append(p);}
+  if(!rows.length&&!catalogBusy&&catalogReady){const p=el("p",q?"Ничего не найдено.":"В индексе пока нет видеопроектов.");p.className="empty";$("catalogCards").append(p);}
 }
 async function loadCatalog(){
   if(!session||!catalogRoot||catalogBusy)return;
@@ -191,7 +192,7 @@ async function loadCatalog(){
   $("catalogNotice").textContent="Загрузка каталога…";
   try{
     const rows=await readIndex(s.drive,root.id,controller.signal);
-    if(!current())return;catalogRows=rows;renderCatalog();
+    if(!current())return;catalogRows=rows;catalogReady=true;renderCatalog();
     for(const row of catalogRows.filter(r=>r.cover).slice(0,24)){
       if(!current())return;
       try{
@@ -238,7 +239,7 @@ function paintSelection(v,file){
 function renderHistory(){
   const p=activeProject?.p,lang=$("languageSelect").value;
   $("projectExports").replaceChildren();
-  const history=p?.history.filter(v=>v.language===lang)||[];
+  const history=(p?.history.filter(v=>v.language===lang)||[]).sort((a,b)=>b.version.localeCompare(a.version,undefined,{numeric:true}));
   $("historyLabel").textContent="История версий"+(history.length?" · "+history.length:"");
   $("historyView").hidden=!history.length;
   for(const v of history){
@@ -334,18 +335,32 @@ async function navigate(path){
 }
 async function show(f,play=false){
   if(!session)return;const s=session;closePreview();const epoch=previewEpoch;
+  const controller=new AbortController();previewAbort=controller;
+  const current=()=>session===s&&epoch===previewEpoch&&!controller.signal.aborted;
   if(activeProject){$("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=true;}else $("previewHome").append($("preview"));
-  $("preview").hidden=false;$("previewName").textContent=activeProject&&play?[$("projectTitle").textContent,selectedVariant?.version].filter(Boolean).join(" · "):f.name||"Файл";$("previewInfo").textContent=describe(f);$("openDrive").href=driveLink(f);$("preview").scrollIntoView({block:"nearest"});
-  const readableText=textPreviewable(f);
-  if(!previewable(f)&&!readableText){$("player").append(el("p","Preview unavailable for this size or format. Open in Google Drive."));return;}
-  const controller=new AbortController();previewAbort=controller;$("player").append(el("p","Loading preview…"));
-  try{if(readableText){const value=await s.drive.text(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;$("player").replaceChildren(el("pre",value));return;}
-    const chunks=await s.drive.media(f,controller.signal);if(session!==s||epoch!==previewEpoch)return;
+  $("preview").hidden=false;$("previewName").textContent=activeProject&&play?[$("projectTitle").textContent,selectedVariant?.version].filter(Boolean).join(" · "):f.name||"Файл";$("previewInfo").textContent=describe(f);$("preview").scrollIntoView({block:"nearest"});
+  try{
+    if(f.expectedSha256){
+      // A folder may have moved after the manifest was inspected. Verify the complete
+      // current path before exposing a link or retrieving any selected indexed media.
+      $("player").append(el("p","Проверка ссылки…"));
+      const path=await s.drive.pathWithin(f.id,s.root,controller.signal);if(!current())return;
+      const actual=path.at(-1);
+      if(path[0]?.id!==s.root||actual?.id!==f.id||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==f.parents?.[0]||(actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Файл перемещён или изменился.");
+      f={...actual,expectedSha256:f.expectedSha256};
+    }
+    $("openDrive").href=driveLink(f);
+    const readableText=textPreviewable(f);
+    if(!previewable(f)&&!readableText){$("player").replaceChildren(el("p","Формат или размер не поддерживается. Откройте файл в Google Drive."));return;}
+    $("player").replaceChildren(el("p","Загрузка…"));
+    if(readableText){const value=await s.drive.text(f,controller.signal);if(!current())return;$("player").replaceChildren(el("pre",value));return;}
+    const chunks=await s.drive.media(f,controller.signal);if(!current())return;
     blobURL=URL.createObjectURL(new Blob(chunks,{type:f.mimeType}));const type=kind(f),m=el(type);m.src=blobURL;
-    if(type==="img")m.alt=f.name||"Image";else{m.controls=true;m.preload="metadata";if(type==="video")m.playsInline=true;}
-    m.addEventListener("error",()=>{if(session===s&&epoch===previewEpoch)$("previewInfo").textContent="Browser cannot play this file. Open it in Drive.";});
-    $("player").replaceChildren(m);$("preview").scrollIntoView({block:"nearest"});if(play&&type==="video"){try{await m.play();}catch{}}}
-  catch(e){if(session!==s||epoch!==previewEpoch)return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p","Preview failed. Open the file in Google Drive."));}
+    if(type==="img")m.alt=f.name||"Изображение";else{m.controls=true;m.preload="metadata";if(type==="video")m.playsInline=true;}
+    m.addEventListener("error",()=>{if(current())$("previewInfo").textContent="Браузер не может воспроизвести файл. Откройте его в Drive.";});
+    $("player").replaceChildren(m);$("preview").scrollIntoView({block:"nearest"});
+    if(play&&type==="video"){try{await m.play();}catch{}}
+  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p","Не удалось открыть файл: "+(e.message||"ошибка чтения")));}
 }
 $("catalogSearch").addEventListener("input",renderCatalog);
 $("catalogRefresh").addEventListener("click",()=>{if(catalogRoot)return openLibrary(catalogRoot);});
@@ -353,7 +368,7 @@ $("backCatalog").addEventListener("click",backToCatalog);
 $("playPreferred").addEventListener("click",()=>{if(activeProject&&selectedVideo)return show(selectedVideo,true);});
 $("languageSelect").addEventListener("change",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);$("historyView").open=false;if(v)return selectVariant(v);});
 $("returnCurrent").addEventListener("click",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);if(v)return selectVariant(v);});
-$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate([catalogRoot]);});
+$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate([catalogRoot]);if(!$("filesView").open&&!$("catalogView").hidden&&!activeProject){closePreview();clearCovers();}});
 $("search").addEventListener("input",render);
 $("filter").addEventListener("change",render);
 $("sort").addEventListener("change",render);

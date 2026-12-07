@@ -3,7 +3,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная видеотека</p></div></div><button id="logout" type="button" hidden>Выйти</button></header>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная видеотека</p></div></div><div class="header-actions"><button id="settings" type="button" class="quiet" hidden>Папка</button><button id="logout" type="button" hidden>Выйти</button></div></header>
 <main><section id="setup" class="panel"><h2>Вход в видеотеку</h2><p>Видео и материалы остаются на вашем Google Drive.</p>
 <details id="folderSettings" open><summary>Папка видеотеки</summary>
 <label>Ссылка на папку с catalog.json<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
