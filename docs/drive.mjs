@@ -64,14 +64,14 @@ export function client(token,fetcher,signal){
     if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return remember(f);
   }
   async function list(input,requestSignal=signal,expectedParent=null,exactName=null){
-    if(exactName!==null&&exactName!=="catalog.json")throw Error("Unsupported exact name.");
+    if(exactName!==null&&exactName!=="catalog.json"&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(exactName))throw Error("Unsupported exact name.");
     const f=await metadata(input,requestSignal),id=f.id;
     if(expectedParent!==null&&(!f.parents?.includes(driveId(expectedParent))||f.parents.length!==1))throw Error("Folder is no longer a direct child.");
     if(f.mimeType!==folder||f.capabilities?.canListChildren===false)throw Error("Folder cannot be listed.");
     const driveIdParam=f.driveId?driveId(f.driveId):null;
     let next,incomplete=false;const seen=new Set(),files=new Map();
     do{
-      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false"+(exactName?" and name = 'catalog.json'":""),fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
+      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false"+(exactName?" and name = '"+exactName+"'":""),fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
       incomplete||=data.incompleteSearch===true;
       for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&(exactName?f.name===exactName:f.mimeType!==shortcut))files.set(f.id,remember(f));
       next=data.nextPageToken;if(next&&seen.has(next))throw Error("Repeated Drive page.");if(next)seen.add(next);
@@ -127,7 +127,7 @@ export function client(token,fetcher,signal){
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   async function jsonDocument(id,parent,name,requestSignal=signal){
-    if(!["catalog.json","project.json"].includes(name))throw Error("Unsupported JSON document.");
+    if(!["catalog.json","project.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
     parent=driveId(parent);
     const actual=await metadata(id,requestSignal),size=Number(actual.size);
     if(actual.name!==name||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>textLimit)throw Error("Invalid JSON document metadata.");
