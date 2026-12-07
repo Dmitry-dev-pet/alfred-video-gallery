@@ -8,6 +8,7 @@ const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 let coverEpoch=0,coverAbort=null;const covers=new Map(),failedCovers=new Set();
+const materialThumbs=new Set();let materialRole=null,previewMode=null;
 $("devConfig").hidden=!!OAUTH_CLIENT_ID;
 $("catalogView").hidden=true;$("projectView").hidden=true;$("filesView").open=false;$("filesView").hidden=false;
 $("filter").value="all";$("sort").value="name";
@@ -49,6 +50,7 @@ function status(s){$("status").textContent=s;}
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
 function error(e){if(e.status===401)reset("Session expired. Sign in again.");else status(e.name==="AbortError"?"":e.message||"Request failed.");}
 function closePreview(){
+  previewMode=null;
   previewEpoch++;previewAbort?.abort();previewAbort=null;
   for(const m of $("player").querySelectorAll("video,audio")){m.pause();m.removeAttribute("src");m.load();}
   $("player").replaceChildren();if(blobURL)URL.revokeObjectURL(blobURL);blobURL=null;
@@ -215,8 +217,17 @@ async function openLibrary(root){
   const saved=savePreference(root.id,root.id);status(saved?"":"Не удалось запомнить папку на этом устройстве.");
   await loadCatalog();
 }
+function clearMaterialView(){
+  materialAbort?.abort();materialAbort=null;materialRole=null;
+  for(const url of materialThumbs)URL.revokeObjectURL(url);materialThumbs.clear();
+  const panel=$("materialFiles");panel.replaceChildren();panel.hidden=true;
+  $("materialsSection").append(panel);
+  for(const section of Array.from($("projectFolders").children)){const b=section.children[0];b?.setAttribute("aria-expanded","false");}
+  if(previewMode==="material")closePreview();
+}
 function clearProject(){
-  projectAbort?.abort();selectionAbort?.abort();materialAbort?.abort();projectAbort=null;selectionAbort=null;materialAbort=null;activeProject=null;selectedVideo=null;selectedVariant=null;
+  clearMaterialView();
+  projectAbort?.abort();selectionAbort?.abort();projectAbort=null;selectionAbort=null;activeProject=null;selectedVideo=null;selectedVariant=null;
   $("projectView").hidden=true;$("materialsSection").hidden=true;$("playPreferred").hidden=true;$("historyView").open=false;
   $("previewHome").append($("preview"));$("watchCover").removeAttribute("src");$("watchCover").hidden=true;
   for(const id of ["projectTitle","projectMeta","projectDescription","projectMessage","selectedExport","currentVersion"])$(id).textContent="";
@@ -250,10 +261,9 @@ function renderHistory(){
 }
 async function selectVariant(v){
   if(!session||!activeProject||!v)return;
-  materialAbort?.abort();materialAbort=null;$("materialFiles").replaceChildren();selectionAbort?.abort();
+  clearMaterialView();selectionAbort?.abort();
   const controller=new AbortController(),s=session,project=activeProject;
   selectionAbort=controller;closePreview();paintSelection(v,null);renderHistory();$("projectMessage").textContent=project.p.stale?"Индекс устарел. Показаны данные актуального project.json.":"";
-  for(const btn of Array.from($("projectFolders").children))btn.setAttribute("aria-pressed",String(btn.dataset.role==="video"));
   try{
     const file=await resolveIndexedVariant(s.drive,project.p,v,controller.signal);
     if(session!==s||activeProject!==project||selectionAbort!==controller||controller.signal.aborted)return;
@@ -268,11 +278,12 @@ function presentProject(row,p){
   for(const v of langs){const option=el("option",languageLabel(v.language));option.value=v.language;$("languageSelect").append(option);}
   $("languageSelect").value=defaultLanguage(p.current);$("languageSelect").disabled=langs.length<2;
   $("projectFolders").replaceChildren();$("materialsSection").hidden=false;
-  const button=el("button","Видео");button.type="button";button.dataset.role="video";button.setAttribute("aria-pressed","true");button.addEventListener("click",()=>{if(selectedVariant)return selectVariant(selectedVariant);});$("projectFolders").append(button);
-  const labels={"01_Research":"Источники","02_Voice":"Озвучка","05_Music":"Музыка","06_Project":"Сценарий и субтитры","04_Graphics":"Графика","03_Footage":"Видеоряд"};
-  for(const [role,label] of Object.entries(labels)){
-    const entry=p.folders.find(f=>f.name===role);if(!entry)continue;
-    const b=el("button",label);b.type="button";b.dataset.role=role;b.setAttribute("aria-pressed","false");b.addEventListener("click",()=>openMaterials(entry,b));$("projectFolders").append(b);
+  const sections=[["01_Research","Источники","Публикации и референсы"],["script","Сценарий","Текст и субтитры"],["03_Footage","Видеоматериалы","Исходные видео"],["04_Graphics","Изображения","Графика и иллюстрации"],["audio","Аудио","Озвучка и музыка"],["montage","Монтаж","Планы, таймкоды и анимация"]];
+  for(const [role,title,description] of sections){
+    const section=el("div");section.className="material-section";section.dataset.role=role;
+    const b=el("button");b.type="button";b.className="material-heading";b.dataset.role=role;b.setAttribute("aria-expanded","false");b.setAttribute("aria-controls","materialFiles");
+    b.append(el("strong",title),el("small",description));b.addEventListener("click",()=>openMaterials(role,section,b));
+    section.append(b);$("projectFolders").append(section);
   }
   const v=p.current.find(x=>x.language===$("languageSelect").value);
   paintSelection(v,v?.file);renderHistory();$("historyView").open=false;
@@ -303,87 +314,145 @@ const recoveryKind={AI_illustration:"Иллюстрация ИИ (не доку�
 function recoveryTime(v){const whole=Math.floor(v),fraction=Math.floor((v-whole)*10+0.00001);return Math.floor(whole/60)+":"+String(whole%60).padStart(2,"0")+"."+fraction;}
 function recoverySpan(a){return recoveryTime(a[0])+"–"+recoveryTime(a[1]);}
 function recoveryLink(label,url){const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
-function renderRecovery(data,onAsset){
-  const wrap=el("div");wrap.className="recovery-register";
-  wrap.append(el("h3","Источники и происхождение"));
-  if(data.state!=="ready"){
-    wrap.append(el("p",data.state==="other-version"?"Реестр относится к "+data.revision+". Для выбранной версии отдельный реестр не подтверждён.":"Реестр исходников для проекта не найден. Файлы исследований доступны отдельно."));
-    return wrap;
-  }
-  wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники восстановлены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
-  function group(label,count){const d=el("details");d.className="recovery-group";d.append(el("summary",label+(count===null?"":" · "+count)));const b=el("div");b.className="recovery-rows";d.append(b);wrap.append(d);return b;}
-  function row(parent,title){const r=el("div");r.className="recovery-row";r.append(el("strong",title));parent.append(r);return r;}
-  function asset(parent,a){
-    const r=row(parent,a.title);
-    if(a.kind)r.append(el("p",recoveryKind[a.kind]||"Тип: "+a.kind));
-    if(a.status)r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));
-    if(a.range)r.append(el("p","Диапазон сохранённого фрагмента исходного видео: "+recoverySpan(a.range)));
-    if(a.renderRange)r.append(el("p","Точный входной диапазон монтажа по реестру: "+recoverySpan(a.renderRange)));
-    if(a.duration!==null)r.append(el("p","Длительность: "+durationLabel(a.duration)));
-    if(a.intervals.length)r.append(el("p","В выбранном монтаже: "+a.intervals.map(recoverySpan).join(", ")));
-    if(a.credit)r.append(el("p","Авторство по реестру: "+a.credit));
-    if(a.url)r.append(recoveryLink("Первоисточник ↗",a.url));
-    if(a.file){const b=el("button","Открыть файл");b.type="button";b.addEventListener("click",()=>onAsset(a));r.append(b);}
-    else r.append(el("p","Файл не подтверждён внутри структуры проекта."));
-    return r;
-  }
-  const science=group("Научные источники",data.scientific.length||null);
-  if(!data.scientific.length)science.append(el("p","В этом реестре отдельный список научных публикаций не указан. Это не означает, что исследований не было."));
-  for(const a of data.scientific){const r=row(science,a.title);if(a.note)r.append(el("p",a.note));if(a.url)r.append(recoveryLink("Открыть источник ↗",a.url));}
-  const footage=group("Исходные видео",data.footage.length);for(const a of data.footage)asset(footage,a);
-  const graphics=group("Изображения и графика",data.graphics.length);for(const a of data.graphics)asset(graphics,a);
-  const extra=group("Сценарий, субтитры, звук",data.supplementary.length);for(const a of data.supplementary)asset(extra,a);
-  if(data.reference){const r=group("Референс ролика (не научный источник)",null);r.append(el("strong",data.reference.title));if(data.reference.url)r.append(recoveryLink("Открыть референс ↗",data.reference.url));}
-  const shots=group("Монтажная карта",data.shots.length),names=new Map([...data.graphics,...data.footage].filter(a=>a.assetId).map(a=>[a.assetId,a.title]));
-  for(const a of data.shots){const r=row(shots,"План "+(a.index+1)+" · "+recoverySpan([a.start,a.end]));if(a.title)r.append(el("p",a.title));r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));if(a.sources.length)r.append(el("p","Исходники: "+a.sources.map(x=>names.get(x)||x).join(", ")));for(const x of a.exactRanges)r.append(el("p","Точный диапазон в исходнике "+(names.get(x.assetId)||x.assetId)+": "+recoverySpan(x.range)));for(const x of a.historical)r.append(el("p","Исторические сведения (не точные границы выбранной версии): "+x));if(a.remaining)r.append(el("p",a.remaining));}
-  if(data.animation.length){const animations=group("Исходники анимации",data.animation.length);for(const a of data.animation){const r=row(animations,a.title);if(a.status)r.append(el("p",a.status));if(a.members.length)r.append(el("p",a.members.join("\n")));}}
-  const rights=group("Лицензии и ограничения",null);
-  rights.append(el("p",data.publicationApproved?"В реестре отмечено согласование публикации; отдельно проверяйте права каждого материала.":"Публикация не согласована. Наличие файла не означает разрешение на использование."));
-  for(const a of [...data.graphics,...data.footage]){const r=row(rights,a.title);r.append(el("p",a.publicationCleared?"Права отмечены как подтверждённые в реестре":"Права на публикацию не подтверждены"));if(a.rights&&a.rights!=="publication_not_cleared")r.append(el("p",a.rights));}
-  for(const note of data.limitations)rights.append(el("p",note));
-  return wrap;
+function recoveryNote(data){
+  return data.state==="other-version"?"Реестр относится к "+data.revision+". Для выбранной версии отдельный реестр не подтверждён.":data.state==="error"?"Не удалось проверить реестр исходников: "+data.message:"Реестр исходников для выбранной версии не найден.";
 }
-async function openMaterials(entry,button){
-  if(!session||!activeProject)return;
-  selectionAbort?.abort();selectionAbort=null;closePreview();$("playPreferred").hidden=true;$("selectedExport").textContent="Выберите материал";materialAbort?.abort();
-  const controller=new AbortController(),s=session,p=activeProject;materialAbort=controller;
-  const current=()=>session===s&&activeProject===p&&materialAbort===controller&&!controller.signal.aborted;
-  for(const b of Array.from($("projectFolders").children))b.setAttribute("aria-pressed",String(b===button));
-  $("materialFiles").replaceChildren(el("p","Загрузка материалов…"));
-  const declared=indexedMaterial(p.p,selectedVariant,entry.name);
-  const mimes=entry.name==="02_Voice"||entry.name==="05_Music"?["audio/mpeg","audio/mp4","audio/wav","audio/x-wav","audio/ogg","audio/webm","audio/flac","audio/x-flac","audio/aac"]:["text/plain","text/markdown","text/vtt","application/x-subrip","application/json","application/octet-stream"];
-  function item(f,label){const b=el("button");b.type="button";b.append(el("strong",label||f.name),el("small",f.name));b.addEventListener("click",()=>{if(current())void show(f);});$("materialFiles").append(b);}
-  function folderLink(){const a=el("a","Открыть папку в Drive ↗");a.href=driveLink(entry.file);a.target="_blank";a.rel="noopener noreferrer";$("materialFiles").append(a);}
+function recoveryCard(parent,a,onAsset,thumbs,mediaType){
+  const r=el("div");r.className="recovery-row"+(mediaType?" media-card":"");parent.append(r);
+  if(mediaType){
+    const art=el("div");art.className="material-art";art.append(el("span",mediaType==="image"?"Изображение":"▶"));r.append(art);
+    if(mediaType==="image"&&a.file&&/\.(png|jpe?g|webp)$/i.test(a.filename))thumbs.push({asset:a,art});
+  }
+  r.append(el("strong",a.title));
+  if(a.kind)r.append(el("p",recoveryKind[a.kind]||"Тип: "+a.kind));
+  if(a.status)r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));
+  if(a.range)r.append(el("p","Диапазон сохранённого фрагмента: "+recoverySpan(a.range)));
+  if(a.renderRange)r.append(el("p","Входной диапазон монтажа: "+recoverySpan(a.renderRange)));
+  if(a.duration!==null)r.append(el("p","Длительность: "+durationLabel(a.duration)));
+  if(a.intervals.length)r.append(el("p","В монтаже: "+a.intervals.map(recoverySpan).join(", ")));
+  if(a.credit)r.append(el("p","Авторство по реестру: "+a.credit));
+  if(mediaType)r.append(el("p",a.publicationCleared?"Права отмечены как подтверждённые в реестре":"Права на публикацию не подтверждены"));
+  if(a.rights&&a.rights!=="publication_not_cleared")r.append(el("p",a.rights));
+  if(a.url)r.append(recoveryLink("Первоисточник ↗",a.url));
+  if(a.file){const b=el("button",mediaType==="video"?"Смотреть":"Открыть файл");b.type="button";b.addEventListener("click",()=>onAsset(a));r.append(b);}
+  else r.append(el("p","Файл не подтверждён внутри структуры проекта."));
+}
+function renderRecoverySection(data,role,onAsset,onThumbs){
+  const wrap=el("div");wrap.className="recovery-register";
+  if(data.state!=="ready"){wrap.append(el("p",recoveryNote(data)));return {wrap,ids:new Set()};}
+  const ids=new Set(),thumbs=[];
+  function heading(label,count){wrap.append(el("h3",label+(count===undefined?"":" · "+count)));}
+  function assets(list,type){
+    const unique=list.filter(a=>{const id=a.file?.ref.drive_id;if(id&&ids.has(id))return false;if(id)ids.add(id);return true;});
+    if(!unique.length){wrap.append(el("p","В реестре этой версии материалы не указаны."));return;}
+    const grid=el("div");grid.className=type?"material-grid":"recovery-rows";wrap.append(grid);
+    for(const a of unique)recoveryCard(grid,a,onAsset,thumbs,type);
+  }
+  if(role==="01_Research"){
+    heading("Научные источники",data.scientific.length);
+    if(!data.scientific.length)wrap.append(el("p","В этом реестре отдельный список научных публикаций не указан. Это не означает, что исследований не было."));
+    for(const a of data.scientific){const r=el("div");r.className="recovery-row";r.append(el("strong",a.title));if(a.note)r.append(el("p",a.note));if(a.url)r.append(recoveryLink("Открыть источник ↗",a.url));wrap.append(r);}
+    if(data.reference){heading("Референс ролика");wrap.append(el("p",data.reference.title+" — редакционный референс, не научный источник."));if(data.reference.url)wrap.append(recoveryLink("Открыть референс ↗",data.reference.url));}
+  }else if(role==="03_Footage"){heading("Исходные видео",data.footage.length);assets(data.footage,"video");}
+  else if(role==="04_Graphics"){
+    heading("Изображения и графика",data.graphics.length);assets(data.graphics,"image");
+    if(thumbs.length){const b=el("button","Загрузить миниатюры");b.type="button";const note=el("p","До 8 изображений за один запрос; крупные файлы доступны отдельно.");b.addEventListener("click",()=>onThumbs(thumbs,b,note));wrap.append(b,note);}
+  }else if(role==="script"){heading("Сценарий и субтитры");assets(data.supplementary.filter(a=>a.materialRole==="script"));}
+  else if(role==="audio"){heading("Озвучка и музыка");assets(data.supplementary.filter(a=>a.materialRole==="audio"));}
+  else if(role==="montage"){
+    heading("Монтажная карта",data.shots.length);
+    wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники восстановлены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
+    const names=new Map([...data.graphics,...data.footage].filter(a=>a.assetId).map(a=>[a.assetId,a.title]));
+    for(const a of data.shots){const r=el("div");r.className="recovery-row shot-row";r.append(el("strong","План "+(a.index+1)+" · "+recoverySpan([a.start,a.end])));if(a.title)r.append(el("p",a.title));r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));if(a.sources.length)r.append(el("p","Исходники: "+a.sources.map(x=>names.get(x)||x).join(", ")));for(const x of a.exactRanges)r.append(el("p","Точный диапазон в исходнике "+(names.get(x.assetId)||x.assetId)+": "+recoverySpan(x.range)));for(const x of a.historical)r.append(el("p","Исторические сведения (не точные границы выбранной версии): "+x));if(a.remaining)r.append(el("p",a.remaining));wrap.append(r);}
+    if(data.animation.length){heading("Исходники анимации",data.animation.length);for(const a of data.animation){const r=el("div");r.className="recovery-row";r.append(el("strong",a.title));if(a.status)r.append(el("p",a.status));if(a.members.length)r.append(el("p",a.members.join("\n")));wrap.append(r);}}
+    const details=el("details");details.className="recovery-group";details.append(el("summary","Права и ограничения проекта"),el("p",data.publicationApproved?"В реестре отмечено согласование публикации; отдельно проверяйте права каждого материала.":"Публикация не согласована. Наличие файла не означает разрешение на использование."));for(const note of data.limitations)details.append(el("p",note));wrap.append(details);
+  }
+  return {wrap,ids};
+}
+async function openMaterials(role,section,button){
+  if(!session||!activeProject||!selectedVariant)return;
+  const wasOpen=materialRole===role;clearMaterialView();if(wasOpen)return;
+  const controller=new AbortController(),s=session,p=activeProject,v=selectedVariant;materialAbort=controller;materialRole=role;
+  const current=()=>session===s&&activeProject===p&&selectedVariant===v&&materialAbort===controller&&!controller.signal.aborted;
+  const panel=$("materialFiles");section.append(panel);panel.hidden=false;button.setAttribute("aria-expanded","true");
+  panel.replaceChildren(el("p","Загрузка материалов…"));
+  let assetEpoch=0,thumbBusy=false;
+  async function verified(a){
+    const f=await resolveRecoveryAsset(s.drive,p.p,a,controller.signal);
+    await verifyPath(f,a.file.role);return f;
+  }
+  async function verifyPath(f,folderRole){
+    const path=await s.drive.pathWithin(f.id,s.root,controller.signal),actual=path.at(-1),dir=path.at(-2),project=path.at(-3),expected=p.p.folders.find(x=>x.name===folderRole)?.file.id;
+    if(path[0]?.id!==s.root||actual?.id!==f.id||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==expected||dir?.id!==expected||dir.name!==folderRole||dir.parents?.length!==1||dir.parents[0]!==p.p.project.id||project?.id!==p.p.project.id||(f.expectedSha256&&actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Файл перемещён или изменился.");
+  }
+  function failed(e){if(!current())return;if(e.status===401)error(e);else $("projectMessage").textContent="Не удалось проверить материал: "+e.message;}
+  async function selectAsset(a){
+    const epoch=++assetEpoch,preview=previewEpoch;
+    try{const file=await verified(a);if(current()&&epoch===assetEpoch&&preview===previewEpoch)await show(file,false);}
+    catch(e){if(epoch===assetEpoch)failed(e);}
+  }
+  async function loadThumbs(list,b,note){
+    if(!current()||thumbBusy)return;thumbBusy=true;b.disabled=true;
+    let count=0,bytes=0,loaded=0;
+    try{
+      for(const entry of list){
+        if(!current()||count>=8||materialThumbs.size>=24)break;
+        if(entry.done)continue;const size=entry.asset.file.ref.bytes;
+        if(!Number.isSafeInteger(size)||size>thumbnailLimit){entry.done=true;continue;}
+        if(bytes+size>32*1024*1024)break;
+        entry.done=true;count++;bytes+=size;
+        try{
+          const file=await verified(entry.asset);
+          if(!current())return;
+          if(!["image/jpeg","image/png","image/webp"].includes(file.mimeType)||!previewable(file,thumbnailLimit))continue;
+          const chunks=await s.drive.media(file,controller.signal,thumbnailLimit);if(!current())return;
+          const cover=await coverBlob(chunks,file,controller.signal);if(!current())return;
+          const url=URL.createObjectURL(cover);materialThumbs.add(url);
+          const img=el("img");img.alt=entry.asset.title;img.src=url;entry.art.replaceChildren(img);loaded++;
+        }catch(e){if(!current())return;if(e.status===401){error(e);return;}entry.art.replaceChildren(el("span","Нет миниатюры"));}
+      }
+      if(current())note.textContent="Загружено миниатюр: "+materialThumbs.size+" из "+list.length+". Остальные файлы можно открыть отдельно.";
+    }finally{if(current()){thumbBusy=false;b.disabled=materialThumbs.size>=24||list.every(x=>x.done);b.textContent="Загрузить ещё миниатюры";}}
+  }
   try{
-    $("materialFiles").replaceChildren();
-    if(entry.name==="01_Research"){
-      $("materialFiles").append(el("p","Чтение реестра исходников…"));
-      try{
-        const data=await readSourceRecovery(s.drive,s.root,p.p,selectedVariant,controller.signal);
-        if(!current())return;let assetEpoch=0;
-        $("materialFiles").replaceChildren(renderRecovery(data,async a=>{
-          const epoch=++assetEpoch;if(!current())return;
-          try{const file=await resolveRecoveryAsset(s.drive,p.p,a,controller.signal);if(current()&&epoch===assetEpoch)await show(file);}
-          catch(e){if(current()&&epoch===assetEpoch){if(e.status===401)error(e);else $("projectMessage").textContent="Не удалось проверить исходник: "+e.message;}}
-        }));
-      }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("materialFiles").replaceChildren(el("p","Не удалось проверить реестр исходников: "+e.message));}
-    }
-    for(const {ref,key} of declared){
-      try{const f=await checkedReference(s.drive,ref,entry.file.id,mimes,controller.signal);if(!current())return;item(f,({narration:"Озвучка этой версии",music:"Музыка этой версии",script:"Сценарий",subtitles:"Субтитры"})[key]);}
-      catch(e){if(!current())return;if(e.status===401){error(e);return;}$("materialFiles").append(el("p","Указанный в манифесте материал недоступен."));}
-    }
+    let data;
+    try{data=await readSourceRecovery(s.drive,s.root,p.p,v,controller.signal);}
+    catch(e){if(!current())return;if(e.status===401){error(e);return;}data={state:"error",message:e.message||"Ошибка чтения"};}
     if(!current())return;
-    if(!declared.length&&entry.name!=="01_Research")$("materialFiles").append(el("p","Материалы этой версии не указаны отдельно в JSON."));
-    const more=el("button",entry.name==="01_Research"?"Файлы исследований и сценарии":"Файлы раздела");more.type="button";more.addEventListener("click",async()=>{
-      if(!current()||more.disabled)return;more.disabled=true;
-      try{const path=await s.drive.pathWithin(entry.file.id,s.root,controller.signal);if(!current())return;
-        if(path.at(-1)?.id!==entry.file.id||path.at(-2)?.id!==p.p.project.id||path.at(-1)?.name!==entry.name)throw Error("Раздел перемещён.");
-        const result=await s.drive.list(entry.file.id,controller.signal,p.p.project.id);if(!current())return;$("materialFiles").replaceChildren();
-        for(const f of selectItems(result.files,"","all","name")){if(category(f)==="folder"){const link=el("a",f.name);link.href=driveLink(f);link.target="_blank";link.rel="noopener noreferrer";$("materialFiles").append(link);}else item(f);}
-        if(!result.files.length)$("materialFiles").append(el("p","Нет файлов."));if(result.incomplete)$("materialFiles").append(el("p","Drive вернул неполный список."));folderLink();}
-      catch(e){if(current()){if(e.status===401)error(e);else{more.disabled=false;$("materialFiles").append(el("p","Не удалось загрузить раздел."));}}}
-    });$("materialFiles").append(more);folderLink();
-  }catch(e){if(current())error(e);}
+    const {wrap,ids}=renderRecoverySection(data,role,selectAsset,loadThumbs);panel.replaceChildren(wrap);
+    const folderRoles=role==="script"?["01_Research","06_Project"]:role==="audio"?["02_Voice","05_Music"]:role==="montage"?["06_Project"]:[role];
+    // Merge declared version refs only if not already represented in the source register.
+    const materialRoles=role==="script"?["06_Project"]:role==="audio"?folderRoles:role==="montage"?["06_Project"]:[];
+    for(const folderRole of materialRoles){
+      const declarations=role==="montage"?Object.entries(v.materials||{}).filter(([k])=>k==="observed_map").map(([key,ref])=>({key,ref})):indexedMaterial(p.p,v,folderRole).filter(x=>x.key!=="observed_map");
+      for(const {ref,key} of declarations){if(ids.has(ref.drive_id))continue;ids.add(ref.drive_id);const label=({narration:"Озвучка этой версии",music:"Музыка этой версии",script:"Сценарий",subtitles:"Субтитры",observed_map:"Монтажная карта JSON"})[key];const b=el("button",label||ref.filename);b.type="button";b.addEventListener("click",()=>selectAsset({file:{ref,role:folderRole}}));panel.append(b);}
+    }
+    const archive=el("details");archive.className="recovery-group";archive.append(el("summary","Архив файлов (не привязаны к выбранной версии)"));
+    for(const folderRole of folderRoles){
+      const entry=p.p.folders.find(f=>f.name===folderRole);if(!entry)continue;
+      const link=recoveryLink("Папка "+({"01_Research":"исследований","06_Project":"проекта","02_Voice":"озвучки","05_Music":"музыки","03_Footage":"видео","04_Graphics":"графики"}[folderRole]||folderRole)+" в Drive ↗",driveLink(entry.file));archive.append(link);
+      if(role==="01_Research"||role==="montage")continue;
+      const list=el("div");const more=el("button","Показать файлы · "+folderRole);more.type="button";
+      more.addEventListener("click",async()=>{
+        if(!current()||more.disabled)return;more.disabled=true;
+        try{
+          const path=await s.drive.pathWithin(entry.file.id,s.root,controller.signal);
+          if(!current())return;if(path[0]?.id!==s.root||path.at(-1)?.id!==entry.file.id||path.at(-1)?.name!==folderRole||path.at(-2)?.id!==p.p.project.id)throw Error("Раздел перемещён.");
+          const result=await s.drive.list(entry.file.id,controller.signal,p.p.project.id);if(!current())return;
+          list.replaceChildren();let n=0;
+          for(const f of selectItems(result.files,"","all","name")){
+            if(ids.has(f.id)||category(f)==="folder")continue;
+            if(role==="script"&&!/\.(txt|md|srt|vtt)$/i.test(f.name))continue;
+            if(role==="audio"&&category(f)!=="audio"||role==="04_Graphics"&&category(f)!=="img"||role==="03_Footage"&&category(f)!=="video")continue;
+            n++;const b=el("button",f.name);b.type="button";
+            b.addEventListener("click",async()=>{if(!current())return;const epoch=++assetEpoch,preview=previewEpoch;try{await verifyPath(f,folderRole);if(current()&&epoch===assetEpoch&&preview===previewEpoch)await show(f);}catch(e){if(epoch===assetEpoch)failed(e);}});list.append(b);
+          }
+          if(!n)list.append(el("p","Других файлов этого типа не найдено."));if(result.incomplete)list.append(el("p","Drive вернул неполный список."));
+        }catch(e){if(current()){more.disabled=false;failed(e);}}
+      });archive.append(more,list);
+    }
+    panel.append(archive);
+  }catch(e){failed(e);}
 }
 async function navigate(path){
   if(!session||!catalogRoot)return;const s=session,epoch=++navEpoch;
@@ -396,7 +465,7 @@ async function navigate(path){
   finally{if(session===s&&epoch===navEpoch)archiveBusy=false;}
 }
 async function show(f,play=false){
-  if(!session)return;const s=session;closePreview();const epoch=previewEpoch;
+  if(!session)return;const s=session;closePreview();previewMode=activeProject?(play?"master":"material"):null;const epoch=previewEpoch;
   const controller=new AbortController();previewAbort=controller;
   const current=()=>session===s&&epoch===previewEpoch&&!controller.signal.aborted;
   if(activeProject){$("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=true;}else $("previewHome").append($("preview"));

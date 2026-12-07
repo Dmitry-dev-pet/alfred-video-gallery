@@ -23,7 +23,7 @@ function variant(raw,language,index=false){
   const exp=ref(raw.export,index);
   if(index){date(raw.export.modified_at);exp.modified_at=raw.export.modified_at;}
   const materials={};
-  if(!index)for(const k of ["narration","music","script","subtitles"]){if(obj(raw[k])&&raw[k].drive_id)try{materials[k]=ref(raw[k]);}catch{}}
+  if(!index)for(const k of ["narration","music","script","subtitles","observed_map"]){if(obj(raw[k])&&raw[k].drive_id)try{materials[k]=ref(raw[k]);}catch{}}
   return {language,version:raw.version,ref:exp,materials};
 }
 function variants(raw,index=false){
@@ -123,7 +123,8 @@ function recoveryRows(raw,group,p,v){
       }
     }
     const renderRange=obj(a.v19_render)&&span([a.v19_render.start_s,a.v19_render.end_s])?[a.v19_render.start_s,a.v19_render.end_s]:null;
-    return {title:optional(a.label_ru,240)||a.filename,filename:a.filename,assetId:optional(a.asset_id,100),kind:optional(a.kind,100),status:optional(a.match_status,100)||optional(a.status,100),publicationCleared:a.publication_cleared===true,rights:optional(a.rights,500),credit:optional(a.credit,1000),url:sourceUrl(a.public_url),duration:seconds(a.video_duration_s)?a.video_duration_s:seconds(a.duration_s)?a.duration_s:null,range:span(a.source_range_s)?a.source_range_s:null,renderRange,intervals:Array.isArray(a.v19_intervals)?a.v19_intervals.slice(0,240).filter(span):[],file};
+    const materialRole=group!=="supplementary"?"":(["02_Voice","05_Music"].includes(role)||["narration","music"].includes(a.role))?"audio":(["01_Research","06_Project"].includes(role)&&/\.(txt|md|srt|vtt)$/i.test(a.filename))?"script":"";
+    return {title:optional(a.label_ru,240)||a.filename,filename:a.filename,materialRole,assetId:optional(a.asset_id,100),kind:optional(a.kind,100),status:optional(a.match_status,100)||optional(a.status,100),publicationCleared:a.publication_cleared===true,rights:optional(a.rights,500),credit:optional(a.credit,1000),url:sourceUrl(a.public_url),duration:seconds(a.video_duration_s)?a.video_duration_s:seconds(a.duration_s)?a.duration_s:null,range:span(a.source_range_s)?a.source_range_s:null,renderRange,intervals:Array.isArray(a.v19_intervals)?a.v19_intervals.slice(0,240).filter(span):[],file};
   });
 }
 export function parseSourceRecovery(raw,p,v){
