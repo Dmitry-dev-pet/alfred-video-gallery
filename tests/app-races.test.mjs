@@ -69,3 +69,40 @@ async function runAppRaceTests(assert,appSource,impl){
   return tests;
 }
 test("Gallery UI lookup races", async()=>{const source=await readFile(new URL("../docs/app.mjs",import.meta.url),"utf8");await runAppRaceTests(assert.ok,source,impl);});
+
+async function checkCatalogRaces(assert,source,impl,ui,project,catalog){
+  class Element{
+    constructor(){this.children=[];this.handlers={};this.dataset={};this.value="";this.textContent="";this.hidden=true;}
+    addEventListener(name,fn){this.handlers[name]=fn;}
+    replaceChildren(...v){this.children=v;}
+    append(...v){this.children.push(...v);}
+    querySelectorAll(){return [];}
+    setAttribute(){}
+    removeAttribute(k){delete this[k];}
+    scrollIntoView(){}
+    focus(){}
+  }
+  const ids=new Map(),$=id=>{if(!ids.has(id))ids.set(id,new Element());return ids.get(id);};
+  const document={getElementById:$,createElement:()=>new Element()},window={addEventListener(){}};
+  const revoked=[];let page=0,stopped=false;
+  const root={id:"root00000001",name:"Root",mimeType:"application/vnd.google-apps.folder"};
+  const video={id:"video0000001",name:"story_ru_v1.mp4",mimeType:"video/mp4",parents:[root.id]};
+  const params={document,window,OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,...catalog,root,
+    coverAbortStopped:()=>{stopped=true;},
+    readCatalogPage:async()=>({rows:[{file:video,project:catalog.standaloneProject(video),standalone:true}],discovered:[],issues:page++===0?["deeper folders not scanned"]:[],next:page}),
+    AbortController:class{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}},
+    URL:{revokeObjectURL:v=>revoked.push(v)},setTimeout:()=>1,clearTimeout(){}};
+  const a=new Function(...Object.keys(params),source.replace(/^import .*;\n/gm,"")+"\nreturn {seed:()=>{session={root:root.id,drive:{}};catalogRoot=root;catalogQueue=[{id:'file00000001'},{id:'file00000002'}];trail=[root];},loadCatalog,clearCatalog,presentProject,show,openStandalone,seedCovers:()=>{covers.set('cover0000001','blob:old');coverAbort={abort:coverAbortStopped};}};")(...Object.values(params));
+  a.seed();await a.loadCatalog();assert($("catalogNotice").textContent.includes("deeper folders not scanned"));
+  await a.loadCatalog();assert($("catalogNotice").textContent.includes("deeper folders not scanned"));
+  a.clearCatalog();assert($("catalogNotice").textContent==="");
+  await a.show({id:"pdf000000001",name:"Notes.pdf",mimeType:"application/pdf"});
+  assert(!$("preview").hidden);a.presentProject(root,catalog.standaloneProject(video));
+  assert(!$("preview").hidden&&$("previewName").textContent==="Notes.pdf"&&$("projectPlaceholder").hidden);
+  a.seedCovers();a.openStandalone(video);assert(stopped&&revoked.includes("blob:old"));
+}
+
+test("Catalog warnings survive load more, late project details preserve active preview, standalone clears covers",async()=>{
+  const appSource=await readFile(new URL("../docs/app.mjs",import.meta.url),"utf8");
+  await checkCatalogRaces(assert.ok,appSource,impl,ui,project,catalog);
+});

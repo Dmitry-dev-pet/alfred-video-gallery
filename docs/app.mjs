@@ -4,6 +4,7 @@ import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.m
 import {projectFolders,posterLimit} from "./project-ui.mjs";
 import {catalogCandidates,readCatalogPage,readProject,catalogTitle,displayTitle,filterCatalog,standaloneProject,catalogMaxCandidates,exportLanguage,exportVersion,exportOptions,projectLanguages,declaredVariant,versionOf} from "./catalog-ui.mjs";
 let projectAbort=null,materialAbort=null,catalogAbort=null,catalogBusy=false,catalogRows=[],catalogQueue=[],catalogOffset=0,catalogRoot=null,activeProject=null,selectedVideo=null,catalogTruncated=false;
+const catalogWarnings=new Set();
 const catalogCovers=new Map();
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
@@ -169,7 +170,7 @@ async function loadCovers(){
   }finally{if(current()){coverAbort=null;render();}}
 }
 function clearCatalog(){
-  catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogRows=[];catalogQueue=[];catalogOffset=0;catalogRoot=null;catalogTruncated=false;
+  catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogRows=[];catalogQueue=[];catalogOffset=0;catalogRoot=null;catalogTruncated=false;catalogWarnings.clear();
   for(const url of catalogCovers.values())URL.revokeObjectURL(url);catalogCovers.clear();
   $("catalogView").hidden=true;$("catalogCards").replaceChildren();$("catalogNotice").textContent="";$("catalogCount").textContent="";$("catalogMore").hidden=true;
 }
@@ -197,14 +198,14 @@ async function loadCatalog(){
   if(!session||!catalogRoot||catalogBusy)return;
   const s=session,root=catalogRoot,controller=new AbortController();catalogAbort=controller;catalogBusy=true;
   const current=()=>session===s&&catalogRoot===root&&catalogAbort===controller&&!controller.signal.aborted;
-  $("catalogNotice").textContent="Reading video projects…";renderCatalog();
+  $("catalogNotice").textContent=["Reading video projects…",...catalogWarnings].join(" · ");renderCatalog();
   try{
-    const found=[],issues=[];let passes=0;
+    const found=[];let passes=0;
     do{
       const page=await readCatalogPage(s.drive,root,catalogQueue,catalogOffset,controller.signal);if(!current())return;
       const seen=new Set(catalogQueue.map(f=>f.id));
       for(const f of page.discovered){if(seen.has(f.id))continue;if(catalogQueue.length>=catalogMaxCandidates){catalogTruncated=true;break;}seen.add(f.id);catalogQueue.push(f);}
-      found.push(...page.rows);issues.push(...page.issues);catalogOffset=page.next;
+      found.push(...page.rows);for(const issue of page.issues)catalogWarnings.add(issue);catalogOffset=page.next;
     }while(!found.length&&catalogOffset<catalogQueue.length&&++passes<3);
     const known=new Set(catalogRows.map(r=>r.file.id));for(const row of found)if(!known.has(row.file.id)){known.add(row.file.id);catalogRows.push(row);}
     renderCatalog();
@@ -216,7 +217,7 @@ async function loadCatalog(){
         const blob=await coverBlob(chunks,f,controller.signal);if(!current())return;catalogCovers.set(row.file.id,URL.createObjectURL(blob));}
       catch(e){if(!current())return;if(e.status===401){error(e);return;}}
     }
-    if(current())$("catalogNotice").textContent=[catalogOffset<catalogQueue.length?(catalogQueue.length-catalogOffset)+" more folders/files to check":"",catalogTruncated?"Catalog scan limit reached; choose a smaller archive.":"",...issues].filter(Boolean).join(" · ");
+    if(current())$("catalogNotice").textContent=[catalogOffset<catalogQueue.length?(catalogQueue.length-catalogOffset)+" more folders/files to check":"",catalogTruncated?"Catalog scan limit reached; choose a smaller archive.":"",...catalogWarnings].filter(Boolean).join(" · ");
   }catch(e){if(current())error(e);}
   finally{if(current()){catalogBusy=false;renderCatalog();}}
 }
@@ -242,8 +243,8 @@ function clearProject(){
   $("projectDrive").removeAttribute("href");$("projectExports").replaceChildren();$("projectFolders").replaceChildren();$("materialFiles").replaceChildren();$("languageSelect").replaceChildren();$("versionSelect").replaceChildren();$("versionSection").hidden=false;
 }
 function languageLabel(code){return code==="und"?"Unspecified":code.toUpperCase();}
-function setVideoSelection(file){
-  closePreview();selectedVideo=file||null;$("versionSelect").value=file?.id||"";
+function setVideoSelection(file,preservePreview=false){
+  if(!preservePreview)closePreview();selectedVideo=file||null;$("versionSelect").value=file?.id||"";
   $("selectedExport").textContent=file?displayTitle(file):"No video export is listed.";
   const p=activeProject?.p,m=p?.manifest,v=p?declaredVariant(p,file):null;
   if(p){
@@ -252,12 +253,12 @@ function setVideoSelection(file){
   }
   $("playPreferred").hidden=!file;
 }
-function updateVersionOptions(preferred=null){
+function updateVersionOptions(preferred=null,preservePreview=false){
   const p=activeProject?.p;if(!p)return;
   const files=exportOptions(p,$("languageSelect").value||"all");$("versionSelect").replaceChildren();
   for(const f of files){const v=versionOf(p,f),d=declaredVariant(p,f),o=el("option",(d?"Current · ":"")+(v?v+" · ":"")+displayTitle(f));o.value=f.id;$("versionSelect").append(o);}
   $("versionSelect").disabled=!files.length;
-  setVideoSelection(files.find(f=>f.id===preferred?.id)||files[0]||null);
+  setVideoSelection(files.find(f=>f.id===preferred?.id)||files[0]||null,preservePreview);
 }
 function openVideoTab(button){
   materialAbort?.abort();materialAbort=null;$("materialFiles").replaceChildren();$("versionSection").hidden=false;
@@ -266,7 +267,7 @@ function openVideoTab(button){
 }
 function presentProject(root,p){
   activeProject={root,p};$("catalogView").hidden=true;$("projectView").hidden=false;$("backCatalog").hidden=trail.length===1&&root.id===trail[0]?.id;
-  $("projectPlayer").append($("preview"));$("projectTitle").textContent=p.manifest?.title||displayTitle(root);
+  $("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=!$("preview").hidden;$("projectTitle").textContent=p.manifest?.title||displayTitle(root);
   const m=p.manifest;
   $("projectMeta").textContent=[m?.version?"Version "+m.version:"",m?.language,m?.duration?m.duration+" s":"",m?.status?"Declared: "+m.status:"",p.exports.length?p.exports.length+" video"+(p.exports.length===1?"":"s"):"No export listed"].filter(Boolean).join(" · ");
   $("projectDescription").textContent=m?.description||"";$("projectNotes").textContent=m?.notes||"";$("notesSection").hidden=!m?.notes;
@@ -274,7 +275,7 @@ function presentProject(root,p){
   $("languageSelect").replaceChildren();const all=el("option","All languages");all.value="all";$("languageSelect").append(all);
   for(const lang of projectLanguages(p)){const o=el("option",languageLabel(lang));o.value=lang;$("languageSelect").append(o);}
   $("languageSelect").value="all";$("languageSelect").disabled=!p.exports.length;
-  updateVersionOptions(p.preferred);
+  updateVersionOptions(p.preferred,true);
   const materials=p.folders.filter(x=>x.role!=="Exports");$("materialsSection").hidden=false;
   const videoTab=el("button","Video");videoTab.type="button";videoTab.setAttribute("aria-pressed","true");videoTab.addEventListener("click",()=>openVideoTab(videoTab));$("projectFolders").append(videoTab);
   const labels={Research:"Research",Voice:"Voice",Footage:"Footage",Graphics:"Graphics",Music:"Music",Project:"Scripts & subtitles"};
@@ -290,7 +291,7 @@ async function renderProject(s,path,files,epoch){
   catch(e){if(current()){if(e.status===401)error(e);else $("projectMessage").textContent="Project information unavailable. Original files are below.";}}
 }
 function openStandalone(file){
-  if(!session)return;navEpoch++;closePreview();clearProject();clearCatalog();$("filesView").open=false;presentProject(file,standaloneProject(file));
+  if(!session)return;navEpoch++;closePreview();clearCovers();clearProject();clearCatalog();$("filesView").open=false;presentProject(file,standaloneProject(file));
 }
 async function openMaterials(root,folderFile,button){
   if(!session||!activeProject)return;closePreview();$("versionSection").hidden=true;$("selectedExport").textContent="Select a material to view";$("playPreferred").hidden=true;materialAbort?.abort();const controller=new AbortController();materialAbort=controller;const s=session,p=activeProject;
@@ -311,7 +312,7 @@ async function navigate(path){
   if(!session)return;const s=session,epoch=++navEpoch;
   closePreview();clearCovers();clearProject();clearCatalog();$("filesView").open=false;items=[];trail=path;breadcrumbs();$("search").value="";$("filter").value="all";$("itemCount").textContent="";$("items").replaceChildren();status("Reading folder…");
   try{if(path.at(-1).capabilities?.canListChildren===false)throw Error("Google did not grant access to the folder contents.");
-    const data=await s.drive.list(path.at(-1).id);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));if(projectFolders(items)||(path.length>1&&items.some(f=>category(f)==="video")))void renderProject(s,path,items,epoch);else if(path.length===1)startCatalog(path[0],items);else $("filesView").open=true;}
+    const data=await s.drive.list(path.at(-1).id,s.controller.signal,path.length>1?path.at(-2).id:null);if(session!==s||epoch!==navEpoch)return;items=data.files;render();const saved=savePreference(s.root,path.at(-1).id);status((data.incomplete?"Drive reports an incomplete listing. Open missing items by ID.":items.length+" items · read-only")+(saved?"":" · Could not remember this folder on this device."));if(projectFolders(items)||(path.length>1&&items.some(f=>category(f)==="video")))void renderProject(s,path,items,epoch);else if(path.length===1)startCatalog(path[0],items);else $("filesView").open=true;}
   catch(e){if(session===s&&epoch===navEpoch)error(e);}
 }
 async function show(f){
