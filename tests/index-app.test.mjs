@@ -32,11 +32,14 @@ async function exercise(assert,appSource,impl,ui,index){
   const current={en:{version:"V2",export:reference(en)},ru:{version:"V3",export:reference(ru)}};
   const raw={schema:"alfred.reel-project/1",project_id:"story",title:"Story",project_folder_id:project.id,folders:Object.fromEntries(dirs.map(f=>[f.name,f.id])),current,history:{ru:[{version:"V1",export:reference(old)}],pt:[{version:"V1",export:reference(historicalPt)}]}};
   const row={project_id:"story",title:"Story",project_folder_id:project.id,manifest:{drive_id:manifest.id,filename:"project.json",bytes:500,sha256:"b".repeat(64)},current:Object.fromEntries(Object.entries(current).map(([k,v])=>[k,{...v,export:{...v.export,modified_at:ru.modifiedTime}}])),latest_export_at:ru.modifiedTime};
-  const records=new Map([root,project,...dirs,manifest,ru,en,old,historicalPt].map(f=>[f.id,f]));
-  let scans=0,indexReads=0,mediaReads=0,plays=0,oauthDone,late=null,move=false,movedCategory=false,failIndex=false,lateArchive=null;
+  const sourceFilm={...make("source000001","archive_film.mp4"),parents:[dirs[2].id],size:String(80*1024*1024),sha256Checksum:"c".repeat(64)};
+  const sourceCatalog={id:"sourcecat001",name:"story_source_catalog_v1.json",mimeType:"application/json",parents:[dirs[5].id]};
+  const recovery={schema:"alfred.reel-source-recovery/1",project_id:"story",project_json_drive_id:manifest.id,project_manifest_sha256:row.manifest.sha256,revision:"RU V3",date:"2026-01-02",master_drive_id:ru.id,master_sha256:ru.sha256Checksum,graphics:[],footage:[{filename:sourceFilm.name,label_ru:"Полная хроника",asset_id:"FILM",folder_id:dirs[2].id,drive_id:sourceFilm.id,sha256:sourceFilm.sha256Checksum,bytes:Number(sourceFilm.size),public_url:"https://example.com/film",match_status:"original_film_available"}],shot_recovery:[{index:0,start_s:0,end_s:1,source_ids:["FILM"],status:"archival_film_available_exact_match_pending"}]};
+  const records=new Map([root,project,...dirs,manifest,ru,en,old,historicalPt,sourceFilm,sourceCatalog].map(f=>[f.id,f]));
+  let scans=0,indexReads=0,mediaReads=0,plays=0,oauthDone,late=null,move=false,movedCategory=false,failIndex=false,lateArchive=null,sourceReads=0,sourceWait=null;
   const drive={metadata:async id=>records.get(id),catalog:async()=>{indexReads++;if(failIndex)throw Error("missing catalog.json");return {value:{schema:"alfred.reel-catalog/1",projects:[row]}};},
-    pathWithin:async id=>{if(id===manifest.id){if(late)await late.promise;return [root,project,dirs[5],manifest];}if(move)throw Error("outside");if(movedCategory)return [root,{id:"otherProject01",mimeType:folder},{...dirs[6],parents:["otherProject01"]},records.get(id)];return [root,project,dirs[6],records.get(id)];},
-    jsonDocument:async()=>({value:raw,bytes:500,sha256:row.manifest.sha256}),list:async id=>{scans++;if(lateArchive&&id===project.id)await lateArchive.promise;return {files:id===root.id?[project]:[old],incomplete:false}},media:async()=>{mediaReads++;return [new Uint8Array([1,2,3])];}};
+    pathWithin:async id=>{if(id===dirs[5].id)return [root,project,dirs[5]];if(id===sourceFilm.id)return [root,project,dirs[2],sourceFilm];if(id===manifest.id){if(late)await late.promise;return [root,project,dirs[5],manifest];}if(move)throw Error("outside");if(movedCategory)return [root,{id:"otherProject01",mimeType:folder},{...dirs[6],parents:["otherProject01"]},records.get(id)];return [root,project,dirs[6],records.get(id)];},
+    jsonDocument:async id=>{if(id===sourceCatalog.id){sourceReads++;if(sourceWait)await sourceWait.promise;return {value:recovery};}return {value:raw,bytes:500,sha256:row.manifest.sha256};},list:async(id,signal,parent,exactName)=>{if(exactName==="story_source_catalog_v1.json")return {files:[sourceCatalog],incomplete:false};scans++;if(lateArchive&&id===project.id)await lateArchive.promise;return {files:id===root.id?[project]:[old],incomplete:false}},media:async()=>{mediaReads++;return [new Uint8Array([1,2,3])];}};
   const scope="https://www.googleapis.com/auth/drive.readonly";
   const google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:({callback})=>({requestAccessToken:()=>{oauthDone=callback({access_token:"mock",scope,expires_in:3600});}})}}};
   const window={google,scrollY:0,scrollTo:(x,y)=>{window.scrollY=y;},requestAnimationFrame:f=>f(),addEventListener(){}};
@@ -53,6 +56,24 @@ async function exercise(assert,appSource,impl,ui,index){
   $("languageSelect").value="ru";await $("languageSelect").handlers.change();
   $("historyView").open=true;assert.equal($("projectExports").children.length,2);assert.ok($("projectExports").children[1].children[0].textContent.includes("PT"));await $("projectExports").children[1].click();assert.ok($("projectMeta").textContent.includes("PT"));await $("returnCurrent").click();await $("projectExports").children[0].click();assert.ok($("projectMeta").textContent.includes("V1"));assert.equal(mediaReads,1);
   await $("returnCurrent").click();assert.ok($("projectMeta").textContent.includes("V3"));
+  const sourceTab=()=>$("projectFolders").children.find(b=>b.dataset.role==="01_Research");
+  const walk=e=>[e,...e.children.flatMap(walk)],sourceNodes=()=>walk($("materialFiles"));
+  assert.equal(sourceReads,0);
+  await sourceTab().click();assert.equal(sourceReads,1);assert.equal(mediaReads,1);
+  assert.ok(sourceNodes().some(n=>n.textContent==="Источники и происхождение"));
+  assert.ok(sourceNodes().some(n=>n.textContent==="Полная хроника"));
+  assert.ok(sourceNodes().some(n=>n.textContent.includes("В этом реестре отдельный список научных публикаций")));
+  assert.ok(sourceNodes().some(n=>n.href==="https://example.com/film"));
+  await sourceNodes().find(n=>n.textContent==="Открыть файл").click();
+  assert.ok($("openDrive").href.includes(sourceFilm.id));assert.equal(mediaReads,1);
+  $("languageSelect").value="en";await $("languageSelect").handlers.change();
+  await sourceTab().click();assert.equal(sourceReads,2);assert.ok(sourceNodes().some(n=>n.textContent.includes("Реестр относится к RU V3")));assert.ok(!sourceNodes().some(n=>n.textContent==="Полная хроника"));
+  $("languageSelect").value="ru";await $("languageSelect").handlers.change();
+  let resolveSource;sourceWait={promise:new Promise(r=>{resolveSource=r;})};
+  const sourcePending=sourceTab().click();
+  $("languageSelect").value="en";await $("languageSelect").handlers.change();resolveSource();await sourcePending;sourceWait=null;
+  assert.ok(!sourceNodes().some(n=>n.textContent==="Полная хроника"));assert.equal(mediaReads,1);
+  $("languageSelect").value="ru";await $("languageSelect").handlers.change();
   move=true;await $("playPreferred").click();assert.equal(mediaReads,1);assert.ok(!$("openDrive").href);move=false;
   movedCategory=true;await $("playPreferred").click();assert.equal(mediaReads,1);assert.ok(!$("openDrive").href);movedCategory=false;
   $("backCatalog").click();assert.equal(window.scrollY,321);assert.equal(document.activeElement,card());assert.equal(indexReads,1);assert.equal(scans,0);

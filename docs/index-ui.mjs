@@ -87,10 +87,84 @@ export async function readIndexedProject(drive,root,row,signal){
     try{const r=ref(prior);if(history.length<240&&!seen.has(r.drive_id)){seen.add(r.drive_id);history.push({language:v.language,version:str(prior.version,80)?prior.version:"Предыдущая",ref:r,materials:{}});}}catch{}
   }
   const stale=doc.sha256!==row.manifest.sha256||doc.bytes!==row.manifest.bytes||row.title!==raw.title||current.length!==row.current.length||current.some(v=>!row.current.some(x=>x.language===v.language&&x.version===v.version&&x.ref.drive_id===v.ref.drive_id&&x.ref.filename===v.ref.filename&&x.ref.sha256===v.ref.sha256&&x.ref.bytes===Number(v.file.size)&&x.ref.duration_s===v.ref.duration_s&&date(x.ref.modified_at)===Date.parse(v.file.modifiedTime)));
-  return {project,title:raw.title,description:str(raw.description,2000)?raw.description:"",folders,current,history,exportParent:raw.folders["07_Exports"],stale};
+  return {project,projectId:row.id,manifest:{id:file.id,sha256:doc.sha256},title:raw.title,description:str(raw.description,2000)?raw.description:"",folders,current,history,exportParent:raw.folders["07_Exports"],stale};
 }
 export async function resolveIndexedVariant(drive,p,v,signal){return checkedReference(drive,v.ref,p.exportParent,videos,signal);}
 export function indexedMaterial(p,v,role){
   const keys=role==="02_Voice"?["narration"]:role==="05_Music"?["music"]:role==="06_Project"?["script","subtitles"]:[];
   return keys.map(k=>({key:k,ref:v?.materials?.[k]})).filter(x=>x.ref);
+}
+
+
+// Optional, explicitly requested recovery register. No discovery scan or media fetch.
+const recoveryName=projectId=>projectId+"_source_catalog_v1.json";
+const optional=(v,n)=>str(v,n)?v:"";
+const seconds=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=86400;
+const span=v=>Array.isArray(v)&&v.length===2&&seconds(v[0])&&seconds(v[1])&&v[1]>v[0];
+function sourceUrl(v){
+  if(!str(v,2048)||!/^https:\/\//i.test(v)||/[\x00-\x20\\]/.test(v))return null;
+  try{const u=new URL(v);return u.protocol==="https:"&&u.hostname&&!u.username&&!u.password?u.href:null;}catch{return null;}
+}
+function recoveryRows(raw,group,p,v){
+  need(Array.isArray(raw)&&raw.length<=240,"Некорректный список исходников.");
+  return raw.map(a=>{
+    need(obj(a)&&str(a.filename,255),"Некорректная запись исходника.");
+    let role=p.folders.find(f=>f.file.id===a.folder_id)?.name;
+    const allowed=group==="graphics"?["04_Graphics"]:group==="footage"?["03_Footage"]:["01_Research","02_Voice","05_Music","06_Project"];
+    let file=null;
+    if(allowed.includes(role))try{file={ref:ref(a,true),role};}catch{}
+    // Some supplementary audio references inherit their location from the selected
+    // version's manifest rather than repeating folder_id and byte count.
+    if(group==="supplementary"&&a.folder_id===undefined&&["narration","music"].includes(a.role)){
+      const declared=v?.materials?.[a.role];
+      role=a.role==="narration"?"02_Voice":"05_Music";
+      if(declared&&a.drive_id===declared.drive_id&&a.filename===declared.filename&&a.sha256===declared.sha256&&p.folders.some(f=>f.name===role)){
+        try{file={ref:ref(declared),role};}catch{}
+      }
+    }
+    const renderRange=obj(a.v19_render)&&span([a.v19_render.start_s,a.v19_render.end_s])?[a.v19_render.start_s,a.v19_render.end_s]:null;
+    return {title:optional(a.label_ru,240)||a.filename,filename:a.filename,assetId:optional(a.asset_id,100),kind:optional(a.kind,100),status:optional(a.match_status,100)||optional(a.status,100),publicationCleared:a.publication_cleared===true,rights:optional(a.rights,500),credit:optional(a.credit,1000),url:sourceUrl(a.public_url),duration:seconds(a.video_duration_s)?a.video_duration_s:seconds(a.duration_s)?a.duration_s:null,range:span(a.source_range_s)?a.source_range_s:null,renderRange,intervals:Array.isArray(a.v19_intervals)?a.v19_intervals.slice(0,240).filter(span):[],file};
+  });
+}
+export function parseSourceRecovery(raw,p,v){
+  need(obj(raw)&&raw.schema==="alfred.reel-source-recovery/1"&&raw.project_id===p.projectId&&raw.project_json_drive_id===p.manifest.id&&sha(raw.project_manifest_sha256)&&str(raw.revision,80)&&str(raw.date,40)&&id(raw.master_drive_id)&&sha(raw.master_sha256),"Реестр не соответствует проекту.");
+  if(raw.master_drive_id!==v?.ref?.drive_id||raw.master_sha256!==v?.ref?.sha256)return {state:"other-version",revision:raw.revision};
+  need(raw.project_manifest_sha256===p.manifest.sha256,"Реестр относится к другой редакции project.json.");
+  const graphics=recoveryRows(raw.graphics,"graphics",p),footage=recoveryRows(raw.footage,"footage",p),supplementary=recoveryRows(raw.supplementary||[],"supplementary",p,v);
+  need(Array.isArray(raw.shot_recovery)&&raw.shot_recovery.length<=240,"Некорректная карта планов.");
+  const seen=new Set(),shots=raw.shot_recovery.map(a=>{
+    need(obj(a)&&Number.isSafeInteger(a.index)&&a.index>=0&&a.index<240&&!seen.has(a.index)&&span([a.start_s,a.end_s])&&Array.isArray(a.source_ids)&&a.source_ids.length<=32&&a.source_ids.every(x=>str(x,100))&&str(a.status,100),"Некорректный план.");
+    seen.add(a.index);
+    const exactRanges=a.status==="original_video_inputs_recovered"&&obj(a.source_ranges)?Object.entries(a.source_ranges).filter(([k,r])=>a.source_ids.includes(k)&&obj(r)&&span([r.start_s,r.end_s])).map(([assetId,r])=>({assetId,range:[r.start_s,r.end_s]})):[];
+    const historical=Array.isArray(a.historical_provenance)?a.historical_provenance.slice(0,32).filter(x=>str(x,500)):[];
+    return {index:a.index,start:a.start_s,end:a.end_s,sources:a.source_ids,status:a.status,title:optional(a.editorial_function,500),remaining:optional(a.remaining,1500),exactRanges,historical};
+  }).sort((a,b)=>a.index-b.index);
+  const scientific=raw.scientific_sources===undefined?[]:raw.scientific_sources;
+  need(Array.isArray(scientific)&&scientific.length<=120&&scientific.every(a=>obj(a)&&str(a.title,400)),"Некорректный список научных источников.");
+  const counts={confirmed:0,pending:0,missing:0,other:0};
+  for(const a of shots){if(["independent_image_recovered","original_video_inputs_recovered"].includes(a.status))counts.confirmed++;else if(a.status==="archival_film_available_exact_match_pending")counts.pending++;else if(a.status==="original_image_missing")counts.missing++;else counts.other++;}
+  const reference=obj(raw.reference)&&str(raw.reference.title,400)?{title:raw.reference.title,url:sourceUrl(raw.reference.url)}:null;
+  const animation=Array.isArray(raw.animation_sources)?raw.animation_sources.slice(0,30).filter(x=>obj(x)&&str(x.title,400)).map(x=>({title:x.title,status:optional(x.status,1500),members:Array.isArray(x.members)?x.members.slice(0,100).filter(y=>str(y,255)):[]})):[];
+  return {state:"ready",revision:raw.revision,date:raw.date,graphics,footage,supplementary,shots,counts,reference,animation,scientific:scientific.map(a=>({title:a.title,url:sourceUrl(a.url),note:optional(a.note,1500)})),publicationApproved:raw.publication_approved===true,limitations:Array.isArray(raw.limitations)?raw.limitations.slice(0,30).filter(x=>str(x,1500)):[]};
+}
+export async function readSourceRecovery(drive,root,p,v,signal){
+  need(typeof p.projectId==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(p.projectId),"Некорректный ID проекта.");
+  const name=recoveryName(p.projectId),category=p.folders.find(x=>x.name==="06_Project")?.file;
+  need(category,"Нет раздела проекта.");
+  const path=await drive.pathWithin(category.id,root,signal);
+  need(path[0]?.id===root&&path.at(-1)?.id===category.id&&path.at(-1)?.name==="06_Project"&&path.at(-1)?.mimeType===folder&&path.at(-2)?.id===p.project.id&&parent(path.at(-1),p.project.id),"Раздел проекта перемещён.");
+  const result=await drive.list(category.id,signal,p.project.id,name);
+  need(!result.incomplete,"Drive вернул неполный список реестров.");
+  if(!result.files.length)return {state:"missing"};
+  const file=result.files[0];
+  need(result.files.length===1&&file.name===name&&id(file.id)&&parent(file,category.id),"Неоднозначный реестр исходников.");
+  const doc=await drive.jsonDocument(file.id,category.id,name,signal);
+  return parseSourceRecovery(doc.value,p,v);
+}
+export async function resolveRecoveryAsset(drive,p,a,signal){
+  need(a?.file?.ref,"Файл не подтверждён в структуре проекта.");
+  const category=p.folders.find(x=>x.name===a.file.role);
+  need(category,"Нет раздела исходника.");
+  const mimes=category.name==="04_Graphics"?[...images,"image/svg+xml"]:category.name==="03_Footage"?videos:category.name==="02_Voice"||category.name==="05_Music"?["audio/mpeg","audio/mp4","audio/wav","audio/x-wav","audio/ogg","audio/webm","audio/flac","audio/x-flac","audio/aac"]:["text/plain","text/markdown","text/vtt","application/x-subrip","application/json","application/octet-stream"];
+  return checkedReference(drive,a.file.ref,category.file.id,mimes,signal);
 }
