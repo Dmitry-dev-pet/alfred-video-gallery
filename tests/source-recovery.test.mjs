@@ -70,3 +70,25 @@ test("Drive transport permits only literal safe source registry names",async()=>
   await assert.rejects(d.list(category.id,undefined,f.p.project.id,"anything' or true"));
   assert.equal(queries.length,1);
 });
+
+test("Audio with inherited category must exactly match selected manifest; actual and historical ranges remain distinct",()=>{
+  const f=fixture(),narration={drive_id:"voice0000001",filename:"voice.wav",sha256:"f".repeat(64)},music={drive_id:"music0000001",filename:"track.m4a",sha256:"9".repeat(64)};
+  f.p.folders.push({name:"02_Voice",file:{id:"folder000004"}},{name:"05_Music",file:{id:"folder000005"}});
+  f.v.materials={narration,music};
+  f.raw.supplementary=[{...narration,role:"narration",duration_s:82.5},{...music,role:"music"},{...music,drive_id:"foreign00001",role:"music"}];
+  f.raw.footage[0].v19_render={start_s:7.6,end_s:15.6};
+  f.raw.shot_recovery[1].historical_provenance=["Earlier version, candidate range"];
+  f.raw.shot_recovery[1].source_ranges={B:{start_s:1,end_s:3}};
+  f.raw.shot_recovery.push({index:3,start_s:3,end_s:4,source_ids:["B"],status:"original_video_inputs_recovered",source_ranges:{B:{start_s:7.6,end_s:15.6},C:{start_s:1,end_s:2}}});
+  f.raw.animation_sources=[{title:"Early procedural archive",members:["index.html"],status:"not an exact layered restore"}];
+  const d=parseSourceRecovery(f.raw,f.p,f.v);
+  assert.equal(d.supplementary[0].file.role,"02_Voice");
+  assert.equal(d.supplementary[0].duration,82.5);
+  assert.equal(d.supplementary[1].file.role,"05_Music");
+  assert.equal(d.supplementary[2].file,null);
+  assert.deepEqual(d.footage[0].renderRange,[7.6,15.6]);
+  assert.deepEqual(d.shots[1].historical,["Earlier version, candidate range"]);
+  assert.deepEqual(d.shots[1].exactRanges,[]);
+  assert.deepEqual(d.shots[3].exactRanges,[{assetId:"B",range:[7.6,15.6]}]);
+  assert.deepEqual(d.animation[0].members,["index.html"]);
+});
