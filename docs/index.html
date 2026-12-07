@@ -1,43 +1,47 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Private video library</p></div></div><button id="logout" type="button" hidden>Sign out</button></header>
-<main><section id="setup" class="panel"><p class="eyebrow">YOUR WORKSPACE</p><h2>Open your video archive</h2><p>Choose the archive containing your videos. Everything stays on your Google Drive. Small named cover images may be loaded automatically; video files load only when selected.</p>
-<label>Drive folder link or ID<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
-<label id="devConfig">OAuth Client ID (development only)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
-<p class="notice">Google's read-only permission covers all Drive files you can access. This viewer navigates only the folder you select. No token is stored on our servers.</p>
-<label class="remember"><input id="rememberFolder" type="checkbox"> Remember this folder on this device</label>
-<p class="notice">Optional: saves only folder IDs in this browser, visible to other sites on the same origin. No account, token or resource key is saved. Sign out clears the saved folder.</p>
-<button id="login" class="primary" type="button">Connect Google Drive</button> <button id="switchAccount" type="button" hidden>Use another Google account</button></section>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная видеотека</p></div></div><button id="logout" type="button" hidden>Выйти</button></header>
+<main><section id="setup" class="panel"><h2>Вход в видеотеку</h2><p>Видео и материалы остаются на вашем Google Drive.</p>
+<details id="folderSettings" open><summary>Папка видеотеки</summary>
+<label>Ссылка на папку с catalog.json<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
+<label id="devConfig">OAuth Client ID (для разработки)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
+<label class="remember"><input id="rememberFolder" type="checkbox"> Запомнить папку на этом устройстве</label>
+<p class="notice">Сохраняются только ID папок в браузере, доступные другим страницам того же origin. Выход удаляет сохранённые ID.</p></details>
+<p class="notice">Google разрешает чтение всех доступных вашему аккаунту файлов Drive. Сайт ограничивает навигацию выбранной папкой. Токен не сохраняется.</p>
+<button id="login" class="primary" type="button">Подключить Google Drive</button> <button id="switchAccount" type="button" hidden>Другой аккаунт Google</button></section>
 <p id="status" role="status" aria-live="polite"></p>
-<div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Close</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Open in Google Drive ↗</a></section></div>
+<div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Закрыть</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Открыть в Google Drive ↗</a></section></div>
 <section id="library" hidden>
-  <section id="catalogView" hidden aria-label="Video library">
-    <div class="library-heading"><div><h2>Video library</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet">↻ Refresh</button></div>
-    <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Search videos…" aria-label="Search videos"><select id="catalogFilter" aria-label="Filter projects"><option value="all">All projects</option><option value="with-video">With video</option><option value="without-video">No export yet</option></select></div>
-    <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p><button id="catalogMore" type="button" hidden>Load more projects</button>
+  <section id="catalogView" hidden aria-label="Видеотека">
+    <div class="library-heading"><div><h2>Видеотека</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet" aria-label="Обновить каталог">↻ Обновить</button></div>
+    <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Найти ролик…" aria-label="Поиск роликов"><span class="sort-label">Сначала новые</span></div>
+    <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p>
   </section>
-  <section id="projectView" hidden aria-label="Video details">
-    <div class="detail-heading"><button id="backCatalog" type="button" class="quiet">← All videos</button><a id="projectDrive" target="_blank" rel="noopener noreferrer">Open original in Drive ↗</a></div>
-    <h2 id="projectTitle" class="detail-title"></h2><p id="projectMeta" class="muted"></p><p id="projectDescription" class="description"></p>
+  <section id="projectView" hidden aria-label="Просмотр ролика">
+    <div class="detail-heading"><button id="backCatalog" type="button" class="quiet">← Видеотека</button><a id="projectDrive" target="_blank" rel="noopener noreferrer">Открыть проект в Drive ↗</a></div>
     <div class="watch-layout">
-      <div id="projectPlayer" class="watch-stage"><div id="projectPlaceholder" class="watch-placeholder"><div class="play-symbol" aria-hidden="true">▶</div><p id="selectedExport"></p><button id="playPreferred" class="primary" type="button" hidden>Play video</button></div></div>
-      <aside class="watch-sidebar"><section id="materialsSection" hidden><h3>Watch &amp; listen</h3><div id="projectFolders" class="material-tabs"></div><div id="versionSection" class="version-selectors"><label>Language<select id="languageSelect"></select></label><label>Version<select id="versionSelect"></select></label><div id="projectExports" hidden></div></div><div id="materialFiles" class="material-files" aria-live="polite"></div></section>
-      <section id="notesSection" hidden><h3>Notes</h3><p id="projectNotes"></p></section><p id="projectMessage" class="notice" role="status"></p></aside>
+      <div id="projectPlayer" class="watch-stage"><div id="projectPlaceholder" class="watch-placeholder"><img id="watchCover" alt="" hidden><div class="watch-actions"><p id="selectedExport"></p><button id="playPreferred" class="primary play-button" type="button" hidden>▶ Смотреть</button></div></div></div>
+      <aside class="watch-sidebar"><div><h2 id="projectTitle" class="detail-title"></h2><p id="projectMeta" class="muted"></p><p id="projectDescription" class="description"></p></div>
+        <section id="materialsSection" hidden><label class="language-label">Язык<select id="languageSelect"></select></label>
+          <div class="current-line"><span id="currentVersion"></span><button id="returnCurrent" type="button" class="quiet" hidden>К актуальной</button></div>
+          <details id="historyView"><summary id="historyLabel">История версий</summary><div id="projectExports" class="version-list"></div></details>
+          <div id="projectFolders" class="material-tabs" aria-label="Материалы"></div><div id="materialFiles" class="material-files" aria-live="polite"></div></section>
+        <p id="projectMessage" class="notice" role="status"></p></aside>
     </div>
   </section>
-  <details id="filesView" class="original-files"><summary>Original files &amp; recovery</summary><div class="toolbar pathbar"><div class="path"><button id="up" type="button" aria-label="Parent folder" hidden>↑ Up</button><nav id="crumbs" aria-label="Folder path"></nav></div><button id="refresh" type="button">↻ Refresh</button></div>
-  <div class="workspace-heading"><div><p class="eyebrow">MEDIA WORKSPACE</p><h2 id="folderTitle">Projects &amp; media</h2><p id="itemCount" class="muted" aria-live="polite"></p></div></div>
+  <details id="filesView" class="original-files"><summary>Остальной архив и файлы</summary><div class="toolbar pathbar"><div class="path"><button id="up" type="button" aria-label="Родительская папка" hidden>↑ Назад</button><nav id="crumbs" aria-label="Folder path"></nav></div><button id="refresh" type="button">↻ Обновить</button></div>
+  <div class="workspace-heading"><div><p class="eyebrow">АРХИВ</p><h2 id="folderTitle">Папки и файлы</h2><p id="itemCount" class="muted" aria-live="polite"></p></div></div>
   <div class="tools">
-    <input id="search" type="search" placeholder="Search this folder…" aria-label="Search this folder">
-    <div class="control"><label for="filter">Type</label><select id="filter"><option value="all">All items</option><option value="folder">Projects / folders</option><option value="video">Video</option><option value="audio">Audio</option><option value="img">Images</option><option value="document">Documents &amp; other</option></select></div>
-    <div class="control"><label for="sort">Sort</label><select id="sort"><option value="name">Name</option><option value="date">Newest first</option><option value="size">Largest first</option></select></div>
-    <button id="thumbnails" type="button" title="Load covers for small, supported video and image files">Load covers</button>
+    <input id="search" type="search" placeholder="Поиск в папке…" aria-label="Поиск в папке">
+    <div class="control"><label for="filter">Тип</label><select id="filter"><option value="all">Все файлы</option><option value="folder">Папки</option><option value="video">Видео</option><option value="audio">Аудио</option><option value="img">Изображения</option><option value="document">Документы и прочее</option></select></div>
+    <div class="control"><label for="sort">Сортировка</label><select id="sort"><option value="name">По имени</option><option value="date">Сначала новые</option><option value="size">Сначала большие</option></select></div>
+    <button id="thumbnails" type="button" title="Загрузить обложки небольших файлов">Обложки</button>
   </div>
-  <details class="advanced"><summary>Open a file or folder by link</summary><div class="lookup"><input id="known" placeholder="Drive file or folder link / ID" aria-label="File or folder link"><button id="openKnown" type="button">Open</button></div></details>
+  <details class="advanced"><summary>Открыть файл или папку по ссылке</summary><div class="lookup"><input id="known" placeholder="Ссылка на файл или папку Drive" aria-label="Ссылка"><button id="openKnown" type="button">Открыть</button></div></details>
   <div id="items" class="grid"></div></details>
 </section>
 </main>
-<footer>Read-only · Google Drive · <a href="./privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a></footer></body></html>
+<footer>Только просмотр · Google Drive · <a href="./privacy.html" target="_blank" rel="noopener noreferrer">Конфиденциальность</a></footer></body></html>

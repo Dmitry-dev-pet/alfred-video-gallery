@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/gallery-public"
-          for file in index.html privacy.html style.css app.mjs drive.mjs config.mjs gallery-ui.mjs project-ui.mjs catalog-ui.mjs; do
+          for file in index.html privacy.html style.css app.mjs drive.mjs config.mjs gallery-ui.mjs index-ui.mjs; do
             test -f "docs/$file"
             test ! -L "docs/$file"
             install -m 0644 "docs/$file" "$RUNNER_TEMP/gallery-public/$file"

@@ -1,14 +1,7 @@
 # Alfred Studio — Video Gallery
 
-A static read-only video library for a Google Drive archive. Visitors connect their own Google account and choose an archive. All names, project metadata and media come from that archive at runtime.
+Static read-only, Russian-language viewer of a user-selected private Drive catalog. The main library reads only the unique root catalog.json (alfred.reel-catalog/1) and bounded named cover images. No scan of ordinary video files on sign-in. Cards sorted by latest declared export, then project ID. Opening a card resolves the actual project.json (alfred.reel-project/1), verifies the seven category folders and declared current variants, chooses RU if present, and warns about a stale index. History is taken from explicit manifest references; media loads only on user selection. Missing or invalid index fails closed. Legacy archive and material-category listings are explicit user actions. No Drive writes, backend, analytics, publication controls or private archive identifiers in the source.
 
-## Two screens
-- Portrait catalog with real named cover images when available, title-only placeholders otherwise, project metadata, search and export-availability filters. Bounded discovery through up to three folder levels flattens grouped archives; no automatic video downloads. Language and version selectors use explicit filename tokens only, with an unspecified-language option. A missing poster is shown honestly, not replaced with invented art.
-- Video detail with a focused player, version list, optional declared manifest metadata and on-demand material lists for voice, music, graphics, footage, research and scripts/subtitles. Small media and plain UTF-8 text are previewed locally; larger or unsupported files open in Drive.
+Optional folder preference remains local to the browser. Sign-in always starts at the saved root catalog rather than an old subfolder; sign out clears the preference. Google OAuth drive.readonly is account-wide, not a folder permission. Existing OAuth scope, origin and account access are unchanged.
 
-The original-files panel is secondary recovery navigation. No editor, backend, database, analytics, publication controls or Drive writes. No account data or media is hosted by the application.
-
-## Verification
-Run `node --test tests/*.test.mjs` (Node 18+). Serve static `docs/` with `python3 -m http.server 8000 --directory docs`. See [setup and release checks](docs/GALLERY_SETUP.md). The OAuth scope `drive.readonly` permits account-wide reading; the selected folder is a navigation constraint, not a Google permission boundary. Live OAuth, approved origin, real producer manifest compatibility and deployed revision require separate acceptance. No secrets or private project data belong here.
-
-The viewer recognizes the multilingual `alfred.reel-project/1` manifest: uniquely listed declared variants take priority over modification dates; historical files remain accessible. No automatic follow of unlisted manifest IDs.
+Run `node --test tests/*.test.mjs` (Node 18+ with Web Crypto enabled; Node 22 recommended). See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.

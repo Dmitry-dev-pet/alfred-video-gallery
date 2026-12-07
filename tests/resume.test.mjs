@@ -3,8 +3,7 @@ import test from "node:test";
 import {readFile} from "node:fs/promises";
 import * as impl from "../docs/drive.mjs";
 import * as ui from "../docs/gallery-ui.mjs";
-import * as project from "../docs/project-ui.mjs";
-import * as catalog from "../docs/catalog-ui.mjs";
+import * as index from "../docs/index-ui.mjs";
 
 async function resumeTests(assert,appSource,impl){
   const root={id:"root00000001",mimeType:"application/vnd.google-apps.folder",name:"Root"};
@@ -31,9 +30,10 @@ async function resumeTests(assert,appSource,impl){
     const c={
       metadata:async input=>{if(denyRoot)throw Error("Not permitted");assert(impl.driveId(input)===root.id);return root;},
       pathWithin:async(input,r)=>{lookups.push([input,r]);assert(r===root.id);if(denyLast||input!==sub.id)throw Error("Outside or missing");return [root,sub];},
+      catalog:async()=>({value:{schema:"alfred.reel-catalog/1",projects:[]}}),
       list:async id=>{listed.push(id);return {files:id===root.id?[sub]:[],incomplete:false};}
     };
-    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,...catalog,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
+    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...index,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
     new Function(...Object.keys(params),appSource.replace(/^import .*;\n/gm,""))(...Object.values(params));
     return {$,events,prompts,lookups,listed,login:async(id="login")=>{$(id).click();await authDone;},expire:()=>expiry?.()};
   }
@@ -45,19 +45,19 @@ async function resumeTests(assert,appSource,impl){
     a.$("root").value="https://drive.google.com/drive/folders/"+root.id+"?resourcekey=0-private_Key";
     a.$("rememberFolder").checked=true;await a.login();assert(a.prompts[0]==="select_account");
     assert(values.get(key)===JSON.stringify({root:root.id,last:root.id}));
-    a.$("items").children[0].click();await flush();
-    assert(values.get(key)===JSON.stringify({root:root.id,last:sub.id}));
+    assert(a.listed.length===0);a.$("filesView").open=true;await a.$("filesView").handlers.toggle();a.$("items").children[0].click();await flush();
+    assert(values.get(key)===JSON.stringify({root:root.id,last:root.id}));
     assert(!values.get(key).includes("token")&&!values.get(key).includes("resourcekey")&&!values.get(key).includes("private_Key"));
     a.events.pagehide();assert(a.$("items").children.length===0&&a.$("library").hidden&&values.has(key));
   });
-  await check("reload restores folder and uses one user-initiated OAuth request",async()=>{
+  await check("reload opens catalog root and uses one user-initiated OAuth request",async()=>{
     const a=mount();assert(a.$("root").value===root.id&&a.$("rememberFolder").checked&&a.prompts.length===0);
-    await a.login();assert(a.prompts[0]===""&&a.lookups.length===1&&a.lookups[0][0]===sub.id&&a.listed[0]===sub.id);
+    await a.login();assert(a.prompts[0]===""&&a.lookups.length===0&&a.listed.length===0);
     a.expire();assert(a.$("library").hidden&&a.$("root").value===root.id&&values.has(key));
   });
-  await check("up navigation returns to parent and updates folder memory",async()=>{
+  await check("archive navigation returns to parent without replacing saved root",async()=>{
     storage.setItem(key,JSON.stringify({root:root.id,last:sub.id}));const a=mount();await a.login();
-    assert(!a.$("up").hidden&&a.$("folderTitle").textContent==="Child");
+    assert(a.$("up").hidden);a.$("filesView").open=true;await a.$("filesView").handlers.toggle();a.$("items").children[0].click();await flush();assert(!a.$("up").hidden&&a.$("folderTitle").textContent==="Child");
     a.$("up").click();await flush();
     assert(a.$("up").hidden&&a.$("folderTitle").textContent==="Root"&&values.get(key)===JSON.stringify({root:root.id,last:root.id}));
   });
@@ -66,7 +66,7 @@ async function resumeTests(assert,appSource,impl){
   });
   await check("stale or cross-root saved child falls back to selected root",async()=>{
     storage.setItem(key,JSON.stringify({root:root.id,last:outside}));
-    const a=mount();await a.login();assert(a.lookups[0][0]===outside&&a.listed[0]===root.id&&values.get(key)===JSON.stringify({root:root.id,last:root.id}));
+    const a=mount();await a.login();assert(a.lookups.length===0&&a.listed.length===0&&values.get(key)===JSON.stringify({root:root.id,last:root.id}));
   });
   await check("wrong account cannot restore or browse the saved folder",async()=>{
     const a=mount({denyRoot:true});await a.login();assert(a.$("library").hidden&&a.listed.length===0&&a.lookups.length===0&&a.$("root").value===root.id);
@@ -87,7 +87,7 @@ async function resumeTests(assert,appSource,impl){
   await check("storage denial does not stop read-only browsing",async()=>{
     const a=mount({store:{getItem(){throw Error("blocked");},setItem(){throw Error("blocked");},removeItem(){throw Error("blocked");}}});
     a.$("root").value=root.id;a.$("rememberFolder").checked=true;await a.login();
-    assert(!a.$("library").hidden&&a.listed[0]===root.id&&a.$("status").textContent.includes("Could not remember"));
+    assert(!a.$("library").hidden&&a.listed.length===0&&a.$("status").textContent.includes("Не удалось запомнить"));
   });
   return tests;
 }
