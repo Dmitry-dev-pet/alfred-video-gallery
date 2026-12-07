@@ -15,7 +15,7 @@
 <div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Close</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Open in Google Drive ↗</a></section></div>
 <section id="library" hidden>
   <section id="catalogView" hidden aria-label="Video library">
-    <div class="library-heading"><div><p class="eyebrow">YOUR COLLECTION</p><h2>Video library</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet">↻ Refresh</button></div>
+    <div class="library-heading"><div><h2>Video library</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet">↻ Refresh</button></div>
     <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Search videos…" aria-label="Search videos"><select id="catalogFilter" aria-label="Filter projects"><option value="all">All projects</option><option value="with-video">With video</option><option value="without-video">No export yet</option></select></div>
     <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p><button id="catalogMore" type="button" hidden>Load more projects</button>
   </section>
@@ -24,8 +24,7 @@
     <h2 id="projectTitle" class="detail-title"></h2><p id="projectMeta" class="muted"></p><p id="projectDescription" class="description"></p>
     <div class="watch-layout">
       <div id="projectPlayer" class="watch-stage"><div id="projectPlaceholder" class="watch-placeholder"><div class="play-symbol" aria-hidden="true">▶</div><p id="selectedExport"></p><button id="playPreferred" class="primary" type="button" hidden>Play video</button></div></div>
-      <aside class="watch-sidebar"><section><p class="eyebrow">WATCH</p><h3>Versions</h3><div id="projectExports" class="version-list"></div></section>
-      <section id="materialsSection" hidden><h3>Materials</h3><div id="projectFolders" class="material-tabs"></div><div id="materialFiles" class="material-files" aria-live="polite"></div></section>
+      <aside class="watch-sidebar"><section id="materialsSection" hidden><h3>Watch &amp; listen</h3><div id="projectFolders" class="material-tabs"></div><div id="versionSection" class="version-selectors"><label>Language<select id="languageSelect"></select></label><label>Version<select id="versionSelect"></select></label><div id="projectExports" hidden></div></div><div id="materialFiles" class="material-files" aria-live="polite"></div></section>
       <section id="notesSection" hidden><h3>Notes</h3><p id="projectNotes"></p></section><p id="projectMessage" class="notice" role="status"></p></aside>
     </div>
   </section>
