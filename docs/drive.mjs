@@ -39,7 +39,7 @@ export function driveLink(f){
 
 export function client(token,fetcher,signal){
   const base="https://www.googleapis.com/drive/v3/files",folder="application/vnd.google-apps.folder",shortcut="application/vnd.google-apps.shortcut";
-  const fields="id,name,mimeType,size,modifiedTime,parents,trashed,driveId,resourceKey,capabilities(canDownload,canListChildren)";
+  const fields="id,name,mimeType,size,modifiedTime,sha256Checksum,parents,trashed,driveId,resourceKey,capabilities(canDownload,canListChildren)";
   const resourceKeys=new Map();
   function remember(f){
     const id=driveId(f.id);
@@ -63,26 +63,27 @@ export function client(token,fetcher,signal){
     const f=await(await get("/"+id,{fields,supportsAllDrives:"true"},requestSignal,[id])).json();
     if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return remember(f);
   }
-  async function list(input,requestSignal=signal,expectedParent=null){
+  async function list(input,requestSignal=signal,expectedParent=null,exactName=null){
+    if(exactName!==null&&exactName!=="catalog.json")throw Error("Unsupported exact name.");
     const f=await metadata(input,requestSignal),id=f.id;
     if(expectedParent!==null&&(!f.parents?.includes(driveId(expectedParent))||f.parents.length!==1))throw Error("Folder is no longer a direct child.");
     if(f.mimeType!==folder||f.capabilities?.canListChildren===false)throw Error("Folder cannot be listed.");
     const driveIdParam=f.driveId?driveId(f.driveId):null;
     let next,incomplete=false;const seen=new Set(),files=new Map();
     do{
-      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false",fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
+      const data=await(await get("",{q:"'"+id+"' in parents and trashed = false"+(exactName?" and name = 'catalog.json'":""),fields:"nextPageToken,incompleteSearch,files("+fields+")",pageSize:1000,orderBy:"folder,name_natural",supportsAllDrives:"true",includeItemsFromAllDrives:"true",corpora:driveIdParam?"drive":"user",...(driveIdParam?{driveId:driveIdParam}:{}),...(next?{pageToken:next}:{})},requestSignal,[id,...(driveIdParam?[driveIdParam]:[])])).json();
       incomplete||=data.incompleteSearch===true;
-      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut)files.set(f.id,remember(f));
+      for(const f of data.files??[])if(!f.trashed&&f.parents?.includes(id)&&/^[A-Za-z0-9_-]{10,150}$/.test(f.id)&&f.mimeType!==shortcut&&(!exactName||f.name===exactName))files.set(f.id,remember(f));
       next=data.nextPageToken;if(next&&seen.has(next))throw Error("Repeated Drive page.");if(next)seen.add(next);
     }while(next);
     return {files:[...files.values()],incomplete};
   }
-  async function pathWithin(id,root){
-    root=driveId(root);const path=[await metadata(id)],seen=new Set();
+  async function pathWithin(id,root,requestSignal=signal){
+    root=driveId(root);const path=[await metadata(id,requestSignal)],seen=new Set();
     while(path[0].id!==root){
       const f=path[0];
       if(seen.has(f.id)||seen.size>=64||f.parents?.length!==1)throw Error("Item is outside the selected folder or its path cannot be verified.");
-      seen.add(f.id);const p=await metadata(f.parents[0]);if(p.mimeType!==folder)throw Error("Invalid parent.");path.unshift(p);
+      seen.add(f.id);const p=await metadata(f.parents[0],requestSignal);if(p.mimeType!==folder)throw Error("Invalid parent.");path.unshift(p);
     }
     if(path[0].mimeType!==folder)throw Error("Root is not a folder.");
     return path;
@@ -101,7 +102,12 @@ export function client(token,fetcher,signal){
   }
   async function media(f,requestSignal=signal,limit=64*1024*1024){
     if(!previewable(f,limit))throw Error("Use the Drive viewer.");
-    return readBytes(f,requestSignal,limit);
+    if(!f.expectedSha256)return readBytes(f,requestSignal,limit);
+    const actual=await metadata(f.id,requestSignal);
+    if(!previewable(actual,limit)||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==f.parents?.[0]||(actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Indexed media metadata changed.");
+    const chunks=await readBytes(actual,requestSignal,limit);
+    if(await digestChunks(chunks,Number(actual.size))!==f.expectedSha256)throw Error("Indexed media digest mismatch.");
+    return chunks;
   }
   async function manifest(f,parent,requestSignal=signal){
     const limit=256*1024;parent=driveId(parent);
@@ -113,13 +119,39 @@ export function client(token,fetcher,signal){
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
   }
+  async function digestChunks(chunks,size){
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    if(offset!==size||!globalThis.crypto?.subtle)throw Error("Secure SHA-256 verification unavailable.");
+    const hash=await globalThis.crypto.subtle.digest("SHA-256",bytes);
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  async function jsonDocument(id,parent,name,requestSignal=signal){
+    if(!["catalog.json","project.json"].includes(name))throw Error("Unsupported JSON document.");
+    parent=driveId(parent);
+    const actual=await metadata(id,requestSignal),size=Number(actual.size);
+    if(actual.name!==name||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>textLimit)throw Error("Invalid JSON document metadata.");
+    const chunks=await readBytes(actual,requestSignal,textLimit);
+    const sha256=await digestChunks(chunks,size);
+    if(actual.sha256Checksum&&actual.sha256Checksum!==sha256)throw Error("JSON digest mismatch.");
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    return {value:JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),sha256,bytes:size};
+  }
+  async function catalog(root,requestSignal=signal){
+    root=driveId(root);
+    const result=await list(root,requestSignal,null,"catalog.json");
+    if(result.incomplete||result.files.length!==1||result.files[0].parents?.length!==1||result.files[0].parents[0]!==root)throw Error("В выбранной папке не найден единственный catalog.json. Проверьте папку в настройках.");
+    return jsonDocument(result.files[0].id,root,"catalog.json",requestSignal);
+  }
   async function text(f,requestSignal=signal){
     if(!textPreviewable(f)||f.parents?.length!==1)throw Error("Use the Drive viewer.");
     const actual=await metadata(f.id,requestSignal);
     if(!textPreviewable(actual)||actual.name!==f.name||actual.parents?.length!==1||actual.parents[0]!==f.parents[0])throw Error("Text file metadata changed.");
     const chunks=await readBytes(actual,requestSignal,textLimit),bytes=new Uint8Array(Number(actual.size));let offset=0;
+    if(f.expectedSha256&&await digestChunks(chunks,Number(actual.size))!==f.expectedSha256)throw Error("Indexed text digest mismatch.");
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   }
-  return {metadata,list,pathWithin,media,manifest,text};
+  return {metadata,list,pathWithin,media,manifest,text,jsonDocument,catalog};
 }
