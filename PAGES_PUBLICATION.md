@@ -1,6 +1,6 @@
 # Static gallery publication
 
-The only published bytes are the six explicitly allowlisted runtime files in
+The only published bytes are the nine explicitly allowlisted runtime files in
 `docs/`. Documentation, tests, Git metadata and project data are not deployed.
 There is no application build, package installation, backend, database, or
 access to Google Drive during publication.

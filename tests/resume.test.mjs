@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFile} from "node:fs/promises";
 import * as impl from "../docs/drive.mjs";
+import * as ui from "../docs/gallery-ui.mjs";
+import * as project from "../docs/project-ui.mjs";
+import * as catalog from "../docs/catalog-ui.mjs";
 
 async function resumeTests(assert,appSource,impl){
   const root={id:"root00000001",mimeType:"application/vnd.google-apps.folder",name:"Root"};
@@ -10,7 +13,7 @@ async function resumeTests(assert,appSource,impl){
   const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
   function mount({store=storage,denyRoot=false,denyLast=false}={}){
     class Element{
-      constructor(){this.children=[];this.handlers={};this.textContent="";this.value="";this.checked=false;this.hidden=false;}
+      constructor(){this.dataset={};this.children=[];this.handlers={};this.textContent="";this.value="";this.checked=false;this.hidden=false;}
       addEventListener(name,fn){this.handlers[name]=fn;}
       click(){return this.handlers.click?.();}
       replaceChildren(...children){this.children=children;}
@@ -30,7 +33,7 @@ async function resumeTests(assert,appSource,impl){
       pathWithin:async(input,r)=>{lookups.push([input,r]);assert(r===root.id);if(denyLast||input!==sub.id)throw Error("Outside or missing");return [root,sub];},
       list:async id=>{listed.push(id);return {files:id===root.id?[sub]:[],incomplete:false};}
     };
-    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
+    const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...project,...catalog,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
     new Function(...Object.keys(params),appSource.replace(/^import .*;\n/gm,""))(...Object.values(params));
     return {$,events,prompts,lookups,listed,login:async(id="login")=>{$(id).click();await authDone;},expire:()=>expiry?.()};
   }
@@ -51,6 +54,12 @@ async function resumeTests(assert,appSource,impl){
     const a=mount();assert(a.$("root").value===root.id&&a.$("rememberFolder").checked&&a.prompts.length===0);
     await a.login();assert(a.prompts[0]===""&&a.lookups.length===1&&a.lookups[0][0]===sub.id&&a.listed[0]===sub.id);
     a.expire();assert(a.$("library").hidden&&a.$("root").value===root.id&&values.has(key));
+  });
+  await check("up navigation returns to parent and updates folder memory",async()=>{
+    storage.setItem(key,JSON.stringify({root:root.id,last:sub.id}));const a=mount();await a.login();
+    assert(!a.$("up").hidden&&a.$("folderTitle").textContent==="Child");
+    a.$("up").click();await flush();
+    assert(a.$("up").hidden&&a.$("folderTitle").textContent==="Root"&&values.get(key)===JSON.stringify({root:root.id,last:root.id}));
   });
   await check("account switch explicitly chooses another account",async()=>{
     const a=mount();assert(!a.$("switchAccount").hidden);await a.login("switchAccount");assert(a.prompts[0]==="select_account");
