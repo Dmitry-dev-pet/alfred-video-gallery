@@ -127,7 +127,7 @@ export function client(token,fetcher,signal){
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   async function jsonDocument(id,parent,name,requestSignal=signal){
-    if(!["catalog.json","project.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
+    if(!["catalog.json","project.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name)&&!/^[A-Za-z0-9_-]{1,160}_gallery_sources\.json$/.test(name))throw Error("Unsupported JSON document.");
     parent=driveId(parent);
     const actual=await metadata(id,requestSignal),size=Number(actual.size);
     if(actual.name!==name||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>textLimit)throw Error("Invalid JSON document metadata.");
