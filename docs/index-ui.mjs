@@ -24,7 +24,14 @@ function variant(raw,language,index=false){
   if(index){date(raw.export.modified_at);exp.modified_at=raw.export.modified_at;}
   const materials={};
   if(!index)for(const k of ["narration","music","script","subtitles","observed_map"]){if(obj(raw[k])&&raw[k].drive_id)try{materials[k]=ref(raw[k]);}catch{}}
-  return {language,version:raw.version,ref:exp,materials};
+  // Invalid explicit pins fail closed on material selection, without hiding video.
+  if(!index){
+    for(const k of ["source_catalog","edit_plan","technical_source_catalog"]){
+      if(Object.hasOwn(raw,k)){try{materials[k]=ref(raw[k],true,256*1024);}catch{materials[k]=null;}}
+    }
+    if(raw.export.modified_at!==undefined)try{date(raw.export.modified_at);exp.modified_at=raw.export.modified_at;}catch{}
+  }
+  return {language,version:raw.version,ref:exp,materials,...(!index?{status:str(raw.status,100)?raw.status:"",changeSummary:str(raw.change_summary,500)?raw.change_summary:""}:{})};
 }
 function variants(raw,index=false){
   need(obj(raw)&&Object.keys(raw).length>=1&&Object.keys(raw).length<=24,"Нет актуальных видео или слишком много языков.");
@@ -124,36 +131,66 @@ function recoveryRows(raw,group,p,v){
     }
     const renderRange=obj(a.v19_render)&&span([a.v19_render.start_s,a.v19_render.end_s])?[a.v19_render.start_s,a.v19_render.end_s]:null;
     const materialRole=group!=="supplementary"?"":(["02_Voice","05_Music"].includes(role)||["narration","music"].includes(a.role))?"audio":(["01_Research","06_Project"].includes(role)&&/\.(txt|md|srt|vtt)$/i.test(a.filename))?"script":"";
-    return {title:optional(a.label_ru,240)||a.filename,filename:a.filename,materialRole,assetId:optional(a.asset_id,100),kind:optional(a.kind,100),status:optional(a.match_status,100)||optional(a.status,100),publicationCleared:a.publication_cleared===true,rights:optional(a.rights,500),credit:optional(a.credit,1000),url:sourceUrl(a.public_url),duration:seconds(a.video_duration_s)?a.video_duration_s:seconds(a.duration_s)?a.duration_s:null,range:span(a.source_range_s)?a.source_range_s:null,renderRange,intervals:Array.isArray(a.v19_intervals)?a.v19_intervals.slice(0,240).filter(span):[],file};
+    return {title:optional(a.label_ru,240)||a.filename,filename:a.filename,materialRole,assetId:optional(a.asset_id,100),kind:optional(a.kind,100),status:optional(a.match_status,100)||optional(a.status,100),publicationCleared:a.publication_cleared===true,rights:optional(a.rights,500),credit:optional(a.credit,1000),url:sourceUrl(a.public_url),duration:seconds(a.video_duration_s)?a.video_duration_s:seconds(a.duration_s)?a.duration_s:null,range:span(a.source_range_s)?a.source_range_s:null,renderRange,intervals:(Array.isArray(a.timeline_intervals)?a.timeline_intervals:Array.isArray(a.v19_intervals)?a.v19_intervals:[]).slice(0,240).filter(span),file};
   });
 }
-export function parseSourceRecovery(raw,p,v){
-  need(obj(raw)&&raw.schema==="alfred.reel-source-recovery/1"&&raw.project_id===p.projectId&&raw.project_json_drive_id===p.manifest.id&&sha(raw.project_manifest_sha256)&&str(raw.revision,80)&&str(raw.date,40)&&id(raw.master_drive_id)&&sha(raw.master_sha256),"Реестр не соответствует проекту.");
+const sameRef=(a,b)=>a&&b&&a.drive_id===b.drive_id&&a.filename===b.filename&&a.sha256===b.sha256&&a.bytes===b.bytes;
+export function parseSourceRecovery(raw,p,v,pinned=false){
+  const versioned=raw?.schema==="alfred.reel-source-recovery/2";
+  need(obj(raw)&&(raw.schema==="alfred.reel-source-recovery/1"||versioned&&pinned)&&raw.project_id===p.projectId&&raw.project_json_drive_id===p.manifest.id&&str(raw.revision,80)&&str(raw.date,40)&&id(raw.master_drive_id)&&sha(raw.master_sha256),"Реестр не соответствует проекту.");
   if(raw.master_drive_id!==v?.ref?.drive_id||raw.master_sha256!==v?.ref?.sha256)return {state:"other-version",revision:raw.revision};
-  need(raw.project_manifest_sha256===p.manifest.sha256,"Реестр относится к другой редакции project.json.");
+  if(versioned){
+    need(raw.revision===v.version&&sameRef(ref(raw.edit_plan,true,256*1024),v.materials?.edit_plan)&&sameRef(ref(raw.technical_registry,true,256*1024),v.materials?.technical_source_catalog),"Реестр не связан с монтажом выбранной версии.");
+  }else{
+    // Pinned v1 snapshot remains tied to exact historical export; legacy lookup is strict.
+    need(sha(raw.project_manifest_sha256)&&(pinned||raw.project_manifest_sha256===p.manifest.sha256),"Реестр относится к другой редакции project.json.");
+  }
   const graphics=recoveryRows(raw.graphics,"graphics",p),footage=recoveryRows(raw.footage,"footage",p),supplementary=recoveryRows(raw.supplementary||[],"supplementary",p,v);
   need(Array.isArray(raw.shot_recovery)&&raw.shot_recovery.length<=240,"Некорректная карта планов.");
   const seen=new Set(),shots=raw.shot_recovery.map(a=>{
     need(obj(a)&&Number.isSafeInteger(a.index)&&a.index>=0&&a.index<240&&!seen.has(a.index)&&span([a.start_s,a.end_s])&&Array.isArray(a.source_ids)&&a.source_ids.length<=32&&a.source_ids.every(x=>str(x,100))&&str(a.status,100),"Некорректный план.");
     seen.add(a.index);
-    const exactRanges=a.status==="original_video_inputs_recovered"&&obj(a.source_ranges)?Object.entries(a.source_ranges).filter(([k,r])=>a.source_ids.includes(k)&&obj(r)&&span([r.start_s,r.end_s])).map(([assetId,r])=>({assetId,range:[r.start_s,r.end_s]})):[];
+    const exactRanges=(a.status==="original_video_inputs_recovered"||versioned&&["independent_source_verified","independent_replacement_owner_supplied","independent_replacement_generated"].includes(a.status))&&obj(a.source_ranges)?Object.entries(a.source_ranges).filter(([k,r])=>a.source_ids.includes(k)&&obj(r)&&span([r.start_s,r.end_s])).map(([assetId,r])=>({assetId,range:[r.start_s,r.end_s]})):[];
     const historical=Array.isArray(a.historical_provenance)?a.historical_provenance.slice(0,32).filter(x=>str(x,500)):[];
     return {index:a.index,start:a.start_s,end:a.end_s,sources:a.source_ids,status:a.status,title:optional(a.editorial_function,500),remaining:optional(a.remaining,1500),exactRanges,historical};
   }).sort((a,b)=>a.index-b.index);
+  if(versioned){
+    const assets=new Map();
+    for(const a of [...graphics,...footage]){
+      need(a.assetId&&!assets.has(a.assetId)&&a.file,"Некорректная ссылка на исходник версии.");
+      assets.set(a.assetId,a);
+    }
+    let end=0;
+    for(let i=0;i<shots.length;i++){
+      const s=shots[i];
+      need(s.index===i&&Math.abs(s.start-end)<0.000001&&s.sources.every(x=>assets.has(x))&&(s.sources.length>0||s.status==="procedural_graphic"),"Неполная карта монтажа версии.");
+      end=s.end;
+    }
+    need(shots.length>0&&typeof v.ref.duration_s==="number"&&Math.abs(end-v.ref.duration_s)<0.001,"Карта монтажа не соответствует длительности.");
+  }
   const scientific=raw.scientific_sources===undefined?[]:raw.scientific_sources;
   need(Array.isArray(scientific)&&scientific.length<=120&&scientific.every(a=>obj(a)&&str(a.title,400)),"Некорректный список научных источников.");
   const counts={confirmed:0,pending:0,missing:0,other:0};
-  for(const a of shots){if(["independent_image_recovered","original_video_inputs_recovered"].includes(a.status))counts.confirmed++;else if(a.status==="archival_film_available_exact_match_pending")counts.pending++;else if(a.status==="original_image_missing")counts.missing++;else counts.other++;}
+  for(const a of shots){if(["independent_image_recovered","original_video_inputs_recovered",...(versioned?["independent_source_verified","independent_replacement_owner_supplied","independent_replacement_generated","procedural_graphic"]:[])].includes(a.status))counts.confirmed++;else if(a.status==="archival_film_available_exact_match_pending")counts.pending++;else if(a.status==="original_image_missing")counts.missing++;else counts.other++;}
   const reference=obj(raw.reference)&&str(raw.reference.title,400)?{title:raw.reference.title,url:sourceUrl(raw.reference.url)}:null;
   const animation=Array.isArray(raw.animation_sources)?raw.animation_sources.slice(0,30).filter(x=>obj(x)&&str(x.title,400)).map(x=>({title:x.title,status:optional(x.status,1500),members:Array.isArray(x.members)?x.members.slice(0,100).filter(y=>str(y,255)):[]})):[];
   return {state:"ready",revision:raw.revision,date:raw.date,graphics,footage,supplementary,shots,counts,reference,animation,scientific:scientific.map(a=>({title:a.title,url:sourceUrl(a.url),note:optional(a.note,1500)})),publicationApproved:raw.publication_approved===true,limitations:Array.isArray(raw.limitations)?raw.limitations.slice(0,30).filter(x=>str(x,1500)):[]};
 }
 export async function readSourceRecovery(drive,root,p,v,signal){
   need(typeof p.projectId==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(p.projectId),"Некорректный ID проекта.");
-  const name=recoveryName(p.projectId),category=p.folders.find(x=>x.name==="06_Project")?.file;
+  const explicit=Object.hasOwn(v?.materials||{},"source_catalog"),pin=v?.materials?.source_catalog;
+  const name=explicit?pin?.filename:recoveryName(p.projectId),category=p.folders.find(x=>x.name==="06_Project")?.file;
+  if(explicit)need(pin&&name&&(/^[A-Za-z0-9_-]{1,160}_gallery_sources\.json$/.test(name)||/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name)),"Некорректная ссылка на реестр версии.");
   need(category,"Нет раздела проекта.");
   const path=await drive.pathWithin(category.id,root,signal);
   need(path[0]?.id===root&&path.at(-1)?.id===category.id&&path.at(-1)?.name==="06_Project"&&path.at(-1)?.mimeType===folder&&path.at(-2)?.id===p.project.id&&parent(path.at(-1),p.project.id),"Раздел проекта перемещён.");
+  if(explicit){
+    const r=ref(pin,true,256*1024);
+    await checkedReference(drive,r,category.id,["application/json","text/plain","application/octet-stream"],signal);
+    const doc=await drive.jsonDocument(r.drive_id,category.id,name,signal);
+    need(doc.sha256===r.sha256&&doc.bytes===r.bytes,"Контрольная сумма реестра версии не совпадает.");
+    return parseSourceRecovery(doc.value,p,v,true);
+  }
   const result=await drive.list(category.id,signal,p.project.id,name);
   need(!result.incomplete,"Drive вернул неполный список реестров.");
   if(!result.files.length)return {state:"missing"};

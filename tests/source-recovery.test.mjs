@@ -92,3 +92,36 @@ test("Audio with inherited category must exactly match selected manifest; actual
   assert.deepEqual(d.shots[3].exactRanges,[{assetId:"B",range:[7.6,15.6]}]);
   assert.deepEqual(d.animation[0].members,["index.html"]);
 });
+
+test("Explicit immutable version pin survives manifest revision and never scans",async()=>{
+  const f=fixture(),pin={drive_id:"registry0001",filename:"example_source_catalog_v1.json",sha256:"8".repeat(64),bytes:900};
+  f.v.materials={source_catalog:pin};f.p.manifest.sha256="7".repeat(64);
+  f.drive.metadata=async()=>({...f.registry,size:String(pin.bytes),sha256Checksum:pin.sha256});
+  f.drive.jsonDocument=async()=>({value:f.raw,sha256:pin.sha256,bytes:pin.bytes});
+  assert.equal((await readSourceRecovery(f.drive,f.root.id,f.p,f.v,{})).state,"ready");assert.equal(f.calls.length,0);
+  f.drive.jsonDocument=async()=>({value:f.raw,sha256:"0".repeat(64),bytes:pin.bytes});
+  await assert.rejects(readSourceRecovery(f.drive,f.root.id,f.p,f.v,{}));
+  f.drive.metadata=async()=>({...f.registry,parents:["foreign00001"],size:String(pin.bytes),sha256Checksum:pin.sha256});
+  await assert.rejects(readSourceRecovery(f.drive,f.root.id,f.p,f.v,{}));
+  f.v.materials.source_catalog=null;
+  await assert.rejects(readSourceRecovery(f.drive,f.root.id,f.p,f.v,{}));
+});
+test("Versioned projection is bound to the exact export, edit plan and technical register",()=>{
+  const f=fixture(),edl={drive_id:"editplan0001",filename:"edit.json",sha256:"e".repeat(64),bytes:50},technical={drive_id:"technical001",filename:"technical.json",sha256:"f".repeat(64),bytes:60};
+  f.v.version="V4";f.v.ref.duration_s=3;f.v.materials={edit_plan:edl,technical_source_catalog:technical};
+  const v2={...f.raw,schema:"alfred.reel-source-recovery/2",revision:"V4",edit_plan:edl,technical_registry:technical};
+  delete v2.project_manifest_sha256;v2.graphics[0].timeline_intervals=[[0,1]];
+  v2.shot_recovery=[
+    {index:0,start_s:0,end_s:1,source_ids:["A"],status:"independent_replacement_generated"},
+    {index:1,start_s:1,end_s:2,source_ids:["B"],status:"independent_source_verified",source_ranges:{B:{start_s:4,end_s:5}}},
+    {index:2,start_s:2,end_s:3,source_ids:[],status:"procedural_graphic"}
+  ];
+  const d=parseSourceRecovery(v2,f.p,f.v,true);
+  assert.equal(d.counts.confirmed,3);assert.deepEqual(d.graphics[0].intervals,[[0,1]]);
+  assert.deepEqual(d.shots[1].exactRanges,[{assetId:"B",range:[4,5]}]);
+  assert.throws(()=>parseSourceRecovery(v2,f.p,f.v));
+  assert.throws(()=>parseSourceRecovery({...v2,revision:"V3"},f.p,f.v,true));
+  assert.throws(()=>parseSourceRecovery({...v2,edit_plan:{...edl,sha256:"0".repeat(64)}},f.p,f.v,true));
+  assert.throws(()=>parseSourceRecovery({...v2,shot_recovery:v2.shot_recovery.slice(0,2)},f.p,f.v,true));
+  assert.equal(parseSourceRecovery({...v2,master_sha256:"0".repeat(64)},f.p,f.v,true).state,"other-version");
+});

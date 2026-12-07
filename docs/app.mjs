@@ -243,7 +243,7 @@ function paintSelection(v,file){
   const info=[v?.language?.toUpperCase(),v?.version,durationLabel(v?.ref?.duration_s)].filter(Boolean).join(" · ");
   $("projectMeta").textContent=info;
   $("selectedExport").textContent=info||"Видео недоступно";
-  $("currentVersion").textContent=v?.current?"Актуальная версия":"Предыдущая версия";
+  $("currentVersion").textContent=v?.current?(v.status==="review_not_publication_approved"?"Рабочая версия · на просмотре":"Актуальная версия"):"Предыдущая версия";
   $("returnCurrent").hidden=!!v?.current;
   $("playPreferred").hidden=!file;
 }
@@ -251,11 +251,11 @@ function renderHistory(){
   const p=activeProject?.p,lang=$("languageSelect").value;
   $("projectExports").replaceChildren();
   const available=new Set(p?.current.map(v=>v.language)||[]);
-  const history=(p?.history.filter(v=>v.language===lang||!available.has(v.language))||[]).sort((a,b)=>Number(b.language===lang)-Number(a.language===lang)||a.language.localeCompare(b.language)||b.version.localeCompare(a.version,undefined,{numeric:true}));
+  const history=(p?.history.filter(v=>v.language===lang||!available.has(v.language))||[]).sort((a,b)=>Number(b.language===lang)-Number(a.language===lang)||a.language.localeCompare(b.language)||(Date.parse(b.ref.modified_at)||0)-(Date.parse(a.ref.modified_at)||0)||b.version.localeCompare(a.version,undefined,{numeric:true}));
   $("historyLabel").textContent="История версий"+(history.length?" · "+history.length:"");
   $("historyView").hidden=!history.length;
   for(const v of history){
-    const button=el("button");button.type="button";button.append(el("strong",v.language.toUpperCase()+" · "+v.version),el("small",durationLabel(v.ref.duration_s)||v.ref.filename));
+    const button=el("button");button.type="button";button.append(el("strong",v.language.toUpperCase()+" · "+v.version),el("small",durationLabel(v.ref.duration_s)||v.ref.filename));if(v.changeSummary)button.append(el("small",v.changeSummary));
     button.setAttribute("aria-pressed",String(v===selectedVariant));button.addEventListener("click",()=>selectVariant(v));$("projectExports").append(button);
   }
 }
@@ -308,7 +308,7 @@ function backToCatalog(){
   if(window.requestAnimationFrame)window.requestAnimationFrame(restore);else restore();
 }
 const recoveryStatus={
-  visual_match_confirmed:"Визуальное совпадение подтверждено",archived_alternative_or_reserve:"Резерв / ранняя версия",not_verified:"Не подтверждено",original_film_available:"Полный фильм восстановлен",clip_available_exact_v19_in_out_not_verified:"Фрагмент найден; точные границы монтажа не подтверждены",direct_v19_input:"Входной материал ролика",independent_image_recovered:"Исходное изображение восстановлено",original_video_inputs_recovered:"Исходные видео восстановлены",archival_film_available_exact_match_pending:"Хроника найдена; точное совпадение не подтверждено",original_image_missing:"Чистый оригинал не найден"
+  visual_match_confirmed:"Визуальное совпадение подтверждено",archived_alternative_or_reserve:"Резерв / ранняя версия",not_verified:"Не подтверждено",original_film_available:"Полный фильм восстановлен",clip_available_exact_v19_in_out_not_verified:"Фрагмент найден; точные границы монтажа не подтверждены",direct_v19_input:"Входной материал ролика",independent_image_recovered:"Исходное изображение восстановлено",original_video_inputs_recovered:"Исходные видео восстановлены",archival_film_available_exact_match_pending:"Хроника найдена; точное совпадение не подтверждено",original_image_missing:"Чистый оригинал не найден",independent_source_verified:"Исходник используется в этой версии",independent_replacement_owner_supplied:"Новая иллюстрация владельца",independent_replacement_generated:"Новая ИИ-иллюстрация",procedural_graphic:"Графика создана кодом"
 };
 const recoveryKind={AI_illustration:"Иллюстрация ИИ (не документальный кадр)",AI_poster_with_text:"Постер ИИ",original_vector:"Векторная графика",historical_context_not_accident_footage:"Историческая хроника, не съёмка самого происшествия",original_video:"Исходное видео"};
 function recoveryTime(v){const whole=Math.floor(v),fraction=Math.floor((v-whole)*10+0.00001);return Math.floor(whole/60)+":"+String(whole%60).padStart(2,"0")+"."+fraction;}
@@ -361,7 +361,7 @@ function renderRecoverySection(data,role,onAsset,onThumbs){
   else if(role==="audio"){heading("Озвучка и музыка");assets(data.supplementary.filter(a=>a.materialRole==="audio"));}
   else if(role==="montage"){
     heading("Монтажная карта",data.shots.length);
-    wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники восстановлены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
+    wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники или процедурная графика подтверждены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
     const names=new Map([...data.graphics,...data.footage].filter(a=>a.assetId).map(a=>[a.assetId,a.title]));
     for(const a of data.shots){const r=el("div");r.className="recovery-row shot-row";r.append(el("strong","План "+(a.index+1)+" · "+recoverySpan([a.start,a.end])));if(a.title)r.append(el("p",a.title));r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));if(a.sources.length)r.append(el("p","Исходники: "+a.sources.map(x=>names.get(x)||x).join(", ")));for(const x of a.exactRanges)r.append(el("p","Точный диапазон в исходнике "+(names.get(x.assetId)||x.assetId)+": "+recoverySpan(x.range)));for(const x of a.historical)r.append(el("p","Исторические сведения (не точные границы выбранной версии): "+x));if(a.remaining)r.append(el("p",a.remaining));wrap.append(r);}
     if(data.animation.length){heading("Исходники анимации",data.animation.length);for(const a of data.animation){const r=el("div");r.className="recovery-row";r.append(el("strong",a.title));if(a.status)r.append(el("p",a.status));if(a.members.length)r.append(el("p",a.members.join("\n")));wrap.append(r);}}
@@ -424,8 +424,8 @@ async function openMaterials(role,section,button){
     // Merge declared version refs only if not already represented in the source register.
     const materialRoles=role==="script"?["06_Project"]:role==="audio"?folderRoles:role==="montage"?["06_Project"]:[];
     for(const folderRole of materialRoles){
-      const declarations=role==="montage"?Object.entries(v.materials||{}).filter(([k])=>k==="observed_map").map(([key,ref])=>({key,ref})):indexedMaterial(p.p,v,folderRole).filter(x=>x.key!=="observed_map");
-      for(const {ref,key} of declarations){if(ids.has(ref.drive_id))continue;ids.add(ref.drive_id);const label=({narration:"Озвучка этой версии",music:"Музыка этой версии",script:"Сценарий",subtitles:"Субтитры",observed_map:"Монтажная карта JSON"})[key];const b=el("button",label||ref.filename);b.type="button";b.addEventListener("click",()=>selectAsset({file:{ref,role:folderRole}}));panel.append(b);}
+      const declarations=role==="montage"?Object.entries(v.materials||{}).filter(([k,r])=>r&&["observed_map","edit_plan","technical_source_catalog","source_catalog"].includes(k)).map(([key,ref])=>({key,ref})):indexedMaterial(p.p,v,folderRole).filter(x=>x.key!=="observed_map");
+      for(const {ref,key} of declarations){if(ids.has(ref.drive_id))continue;ids.add(ref.drive_id);const label=({narration:"Озвучка этой версии",music:"Музыка этой версии",script:"Сценарий",subtitles:"Субтитры",observed_map:"Наблюдаемая карта JSON",edit_plan:"Точный EDL этой версии",technical_source_catalog:"Технический реестр",source_catalog:"Реестр материалов этой версии"})[key];const b=el("button",label||ref.filename);b.type="button";b.addEventListener("click",()=>selectAsset({file:{ref,role:folderRole}}));panel.append(b);}
     }
     const archive=el("details");archive.className="recovery-group";archive.append(el("summary","Архив файлов (не привязаны к выбранной версии)"));
     for(const folderRole of folderRoles){
