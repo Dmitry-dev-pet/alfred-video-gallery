@@ -310,14 +310,15 @@ function renderRecovery(data,onAsset){
     wrap.append(el("p",data.state==="other-version"?"Реестр относится к "+data.revision+". Для выбранной версии отдельный реестр не подтверждён.":"Реестр исходников для проекта не найден. Файлы исследований доступны отдельно."));
     return wrap;
   }
-  wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники подтверждены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
+  wrap.append(el("p",data.revision+" · "+data.date),el("strong",data.counts.confirmed+" из "+data.shots.length+" планов: исходники восстановлены"),el("p",data.counts.pending+" — ожидают точного сопоставления; "+data.counts.missing+" — оригиналы отсутствуют"+(data.counts.other?"; "+data.counts.other+" — иной статус":"")+"."));
   function group(label,count){const d=el("details");d.className="recovery-group";d.append(el("summary",label+(count===null?"":" · "+count)));const b=el("div");b.className="recovery-rows";d.append(b);wrap.append(d);return b;}
   function row(parent,title){const r=el("div");r.className="recovery-row";r.append(el("strong",title));parent.append(r);return r;}
   function asset(parent,a){
     const r=row(parent,a.title);
     if(a.kind)r.append(el("p",recoveryKind[a.kind]||"Тип: "+a.kind));
     if(a.status)r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));
-    if(a.range)r.append(el("p","Диапазон в исходном видео: "+recoverySpan(a.range)));
+    if(a.range)r.append(el("p","Диапазон сохранённого фрагмента исходного видео: "+recoverySpan(a.range)));
+    if(a.renderRange)r.append(el("p","Точный входной диапазон монтажа по реестру: "+recoverySpan(a.renderRange)));
     if(a.duration!==null)r.append(el("p","Длительность: "+durationLabel(a.duration)));
     if(a.intervals.length)r.append(el("p","В выбранном монтаже: "+a.intervals.map(recoverySpan).join(", ")));
     if(a.credit)r.append(el("p","Авторство по реестру: "+a.credit));
@@ -334,7 +335,8 @@ function renderRecovery(data,onAsset){
   const extra=group("Сценарий, субтитры, звук",data.supplementary.length);for(const a of data.supplementary)asset(extra,a);
   if(data.reference){const r=group("Референс ролика (не научный источник)",null);r.append(el("strong",data.reference.title));if(data.reference.url)r.append(recoveryLink("Открыть референс ↗",data.reference.url));}
   const shots=group("Монтажная карта",data.shots.length),names=new Map([...data.graphics,...data.footage].filter(a=>a.assetId).map(a=>[a.assetId,a.title]));
-  for(const a of data.shots){const r=row(shots,"План "+(a.index+1)+" · "+recoverySpan([a.start,a.end]));if(a.title)r.append(el("p",a.title));r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));if(a.sources.length)r.append(el("p","Исходники: "+a.sources.map(x=>names.get(x)||x).join(", ")));if(a.remaining)r.append(el("p",a.remaining));}
+  for(const a of data.shots){const r=row(shots,"План "+(a.index+1)+" · "+recoverySpan([a.start,a.end]));if(a.title)r.append(el("p",a.title));r.append(el("p",recoveryStatus[a.status]||"Статус не распознан: "+a.status));if(a.sources.length)r.append(el("p","Исходники: "+a.sources.map(x=>names.get(x)||x).join(", ")));for(const x of a.exactRanges)r.append(el("p","Точный диапазон в исходнике "+(names.get(x.assetId)||x.assetId)+": "+recoverySpan(x.range)));for(const x of a.historical)r.append(el("p","Исторические сведения (не точные границы выбранной версии): "+x));if(a.remaining)r.append(el("p",a.remaining));}
+  if(data.animation.length){const animations=group("Исходники анимации",data.animation.length);for(const a of data.animation){const r=row(animations,a.title);if(a.status)r.append(el("p",a.status));if(a.members.length)r.append(el("p",a.members.join("\n")));}}
   const rights=group("Лицензии и ограничения",null);
   rights.append(el("p",data.publicationApproved?"В реестре отмечено согласование публикации; отдельно проверяйте права каждого материала.":"Публикация не согласована. Наличие файла не означает разрешение на использование."));
   for(const a of [...data.graphics,...data.footage]){const r=row(rights,a.title);r.append(el("p",a.publicationCleared?"Права отмечены как подтверждённые в реестре":"Права на публикацию не подтверждены"));if(a.rights&&a.rights!=="publication_not_cleared")r.append(el("p",a.rights));}
