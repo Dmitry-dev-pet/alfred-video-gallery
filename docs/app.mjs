@@ -180,7 +180,7 @@ function renderCatalog(){
     const duration=durationLabel(current?.ref.duration_s);
     if(duration){const time=el("span",duration);time.className="poster-duration";art.append(time);}
     const variants=[...row.current].sort((a,b)=>Number(b.language==="ru")-Number(a.language==="ru")).map(v=>v.language.toUpperCase()+" "+v.version).join(" · ");
-    const meta=el("span",variants);meta.className="poster-meta";
+    const meta=el("span",variants||"Первый экспорт ещё не готов");meta.className="poster-meta";
     b.append(art,el("strong",row.title),meta);
     b.addEventListener("click",()=>openIndexedCard(row));$("catalogCards").append(b);
     if(old===row.folderId)b.focus({preventScroll:true});
@@ -242,9 +242,9 @@ function paintSelection(v,file){
   selectedVariant=v;selectedVideo=file||null;
   const info=[v?.language?.toUpperCase(),v?.version,durationLabel(v?.ref?.duration_s)].filter(Boolean).join(" · ");
   $("projectMeta").textContent=info;
-  $("selectedExport").textContent=info||"Видео недоступно";
-  $("currentVersion").textContent=v?.current?"Актуальная версия":"Предыдущая версия";
-  $("returnCurrent").hidden=!!v?.current;
+  $("selectedExport").textContent=info||"Первый экспорт ещё не готов";
+  $("currentVersion").textContent=v?(v.current?"Актуальная версия":"Предыдущая версия"):"";
+  $("returnCurrent").hidden=!v||!!v.current||!activeProject?.p.current.length;
   $("playPreferred").hidden=!file;
 }
 function renderHistory(){
@@ -277,7 +277,7 @@ function presentProject(row,p){
   const langs=[...p.current].sort((a,b)=>Number(b.language==="ru")-Number(a.language==="ru"));
   for(const v of langs){const option=el("option",languageLabel(v.language));option.value=v.language;$("languageSelect").append(option);}
   $("languageSelect").value=defaultLanguage(p.current);$("languageSelect").disabled=langs.length<2;
-  $("projectFolders").replaceChildren();$("materialsSection").hidden=false;
+  $("projectFolders").replaceChildren();$("materialsSection").hidden=!p.current.length;
   const sections=[["01_Research","Источники","Публикации и референсы"],["script","Сценарий","Текст и субтитры"],["03_Footage","Видеоматериалы","Исходные видео"],["04_Graphics","Изображения","Графика и иллюстрации"],["audio","Аудио","Озвучка и музыка"],["montage","Монтаж","Планы, таймкоды и анимация"]];
   for(const [role,title,description] of sections){
     const section=el("div");section.className="material-section";section.dataset.role=role;
