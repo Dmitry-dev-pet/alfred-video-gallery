@@ -19,6 +19,20 @@ function fixture(i=1){
   return {row,raw,drive,files,project,dirs,ru,en,old,cover,reads,changeDigest:()=>{docSha="d".repeat(64)}};
 }
 const wrap=(...projects)=>({schema:"alfred.reel-catalog/1",projects});
+test("v2 lists projects before their first export and opens their verified folders",async()=>{
+  const f=fixture(),other=fixture(2);
+  const draft={...f.row,current:{},latest_export_at:null};
+  const catalog={schema:"alfred.reel-catalog/2",projects:[draft,other.row]};
+  const rows=parseIndex(catalog);
+  assert.deepEqual(rows.map(row=>row.id),[other.row.project_id,f.row.project_id]);
+  assert.throws(()=>parseIndex(wrap(draft)));
+  assert.throws(()=>parseIndex({...catalog,projects:[{...draft,latest_export_at:other.row.latest_export_at}]}));
+  delete f.raw.history;
+  f.raw.schema="alfred.reel-project/2";f.raw.current={};
+  const project=await readIndexedProject(f.drive,root.id,rows[1],{});
+  assert.equal(project.stale,false);assert.equal(project.current.length,0);assert.equal(project.folders.length,7);
+  assert.ok(!f.reads.some(id=>id.startsWith("media:")));
+});
 test("Index only, export-date order, RU preference and strict duplicate/format checks",async()=>{
   const a=fixture(1),b=fixture(2);
   assert.deepEqual(parseIndex(wrap(a.row,b.row)).map(x=>x.id),["example-2","example-1"]);

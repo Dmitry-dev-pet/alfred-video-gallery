@@ -26,8 +26,8 @@ function variant(raw,language,index=false){
   if(!index)for(const k of ["narration","music","script","subtitles","observed_map"]){if(obj(raw[k])&&raw[k].drive_id)try{materials[k]=ref(raw[k]);}catch{}}
   return {language,version:raw.version,ref:exp,materials};
 }
-function variants(raw,index=false){
-  need(obj(raw)&&Object.keys(raw).length>=1&&Object.keys(raw).length<=24,"Нет актуальных видео или слишком много языков.");
+function variants(raw,index=false,allowEmpty=false){
+  need(obj(raw)&&(allowEmpty||Object.keys(raw).length>=1)&&Object.keys(raw).length<=24,"Нет актуальных видео или слишком много языков.");
   const all=Object.entries(raw).map(([k,v])=>variant(v,k,index));
   need(new Set(all.map(v=>v.ref.drive_id)).size===all.length,"Повторяющиеся актуальные видео.");
   return all;
@@ -35,7 +35,7 @@ function variants(raw,index=false){
 export function defaultLanguage(all){return all.find(v=>v.language==="ru")?.language||all.find(v=>v.language.startsWith("ru-"))?.language||all[0]?.language||"";}
 export function durationLabel(seconds){if(typeof seconds!=="number"||!Number.isFinite(seconds)||seconds<=0)return "";const n=Math.round(seconds);return Math.floor(n/60)+":"+String(n%60).padStart(2,"0");}
 export function parseIndex(raw){
-  need(obj(raw)&&raw.schema==="alfred.reel-catalog/1"&&Array.isArray(raw.projects)&&raw.projects.length<=240,"Неподдерживаемый формат catalog.json.");
+  need(obj(raw)&&["alfred.reel-catalog/1","alfred.reel-catalog/2"].includes(raw.schema)&&Array.isArray(raw.projects)&&raw.projects.length<=240,"Неподдерживаемый формат catalog.json.");
   const projects=new Set(),ids=new Set();
   function unique(v){need(id(v)&&!ids.has(v),"Повторяющийся или неверный ID в каталоге.");ids.add(v);}
   return raw.projects.map(r=>{
@@ -44,10 +44,17 @@ export function parseIndex(raw){
     const manifest=ref(r.manifest,true,256*1024);unique(manifest.drive_id);need(manifest.filename==="project.json","Неверное имя манифеста.");
     const cover=r.cover===undefined?null:ref(r.cover,true,1024*1024);
     if(cover){unique(cover.drive_id);need(/^(cover|poster|thumbnail)\.(jpg|jpeg|png|webp)$/i.test(cover.filename),"Неверное имя обложки.");}
-    const current=variants(r.current,true);for(const v of current)unique(v.ref.drive_id);
-    const latest=date(r.latest_export_at);need(latest===Math.max(...current.map(v=>date(v.ref.modified_at))),"Дата каталога не совпадает с актуальными экспортами.");
+    const current=variants(r.current,true,raw.schema==="alfred.reel-catalog/2");
+    for(const v of current)unique(v.ref.drive_id);
+    let latest=null;
+    if(current.length){
+      latest=date(r.latest_export_at);
+      need(latest===Math.max(...current.map(v=>date(v.ref.modified_at))),"Дата каталога не совпадает с актуальными экспортами.");
+    }else{
+      need(r.latest_export_at===null,"У проекта без экспорта должна быть пустая дата.");
+    }
     return {id:r.project_id,title:r.title,folderId:r.project_folder_id,manifest,cover,current,latest};
-  }).sort((a,b)=>b.latest-a.latest||a.id.localeCompare(b.id));
+  }).sort((a,b)=>Number(a.latest===null)-Number(b.latest===null)||b.latest-a.latest||a.id.localeCompare(b.id));
 }
 export async function readIndex(drive,root,signal){return parseIndex((await drive.catalog(root,signal)).value);}
 export async function checkedReference(drive,r,p,mimes,signal){
@@ -67,7 +74,7 @@ export async function readIndexedProject(drive,root,row,signal){
   const project=path.at(-3),category=path.at(-2),file=path.at(-1);
   need(path.length>=4&&path[0].id===root&&project?.id===row.folderId&&project.mimeType===folder&&category?.name==="06_Project"&&category.mimeType===folder&&parent(category,project.id)&&file?.id===row.manifest.drive_id&&file.name==="project.json"&&parent(file,category.id),"Манифест вне нужного проекта.");
   const doc=await drive.jsonDocument(file.id,category.id,"project.json",signal),raw=doc.value;
-  need(obj(raw)&&raw.schema==="alfred.reel-project/1"&&raw.project_id===row.id&&raw.project_folder_id===row.folderId&&str(raw.title,240),"Манифест не соответствует проекту.");
+  need(obj(raw)&&["alfred.reel-project/1","alfred.reel-project/2"].includes(raw.schema)&&raw.project_id===row.id&&raw.project_folder_id===row.folderId&&str(raw.title,240),"Манифест не соответствует проекту.");
   need(obj(raw.folders)&&Object.keys(raw.folders).length===7&&roles.every(k=>id(raw.folders[k]))&&new Set(Object.values(raw.folders)).size===7&&raw.folders["06_Project"]===category.id&&!Object.values(raw.folders).some(v=>path.slice(0,-2).some(f=>f.id===v)),"Неполная структура проекта.");
   const folders=[];
   for(const name of roles){
@@ -75,7 +82,7 @@ export async function readIndexedProject(drive,root,row,signal){
     need(f.id===raw.folders[name]&&f.name===name&&f.mimeType===folder&&parent(f,project.id),"Раздел проекта перемещён или неверно назван.");
     folders.push({name,file:f});
   }
-  const current=variants(raw.current);
+  const current=variants(raw.current,false,raw.schema==="alfred.reel-project/2");
   for(const v of current){v.current=true;v.file=await checkedReference(drive,v.ref,raw.folders["07_Exports"],videos,signal);}
   const seen=new Set(current.map(v=>v.ref.drive_id)),history=[];
   for(const [language,entries] of Object.entries(obj(raw.history)?raw.history:{})){
