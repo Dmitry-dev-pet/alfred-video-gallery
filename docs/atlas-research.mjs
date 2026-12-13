@@ -52,7 +52,9 @@ export function decodeResearchIndex(chunks,paintings){
   if(start!==html.lastIndexOf(MARKER))invalid();
   const end=html.indexOf("</script>",start+MARKER.length);
   if(end<0||end-start-MARKER.length>MAX_INDEX)invalid();
-  return normalizeResearchIndex(JSON.parse(html.slice(start+MARKER.length,end)),paintings);
+  const raw=html.slice(start+MARKER.length,end);
+  if(new TextEncoder().encode(raw).byteLength>MAX_INDEX)invalid();
+  return normalizeResearchIndex(JSON.parse(raw),paintings);
 }
 const statusText={in_research_record:"Связано с записью",candidate_for_future_work:"Кандидат для новой картины",
   requires_reconciliation:"Расхождение — проверить"};
@@ -73,7 +75,7 @@ export function mountResearchAtlas(container,paintings,bookmark,chunks,mountMap)
   try{index=decodeResearchIndex(chunks,paintings);}catch{bad=true;}
   const doc=container.ownerDocument,w=doc.defaultView;
   const el=(tag,cls,value)=>{const e=doc.createElement(tag);if(cls)e.className=cls;if(value!==undefined)e.textContent=value;return e;};
-  const root=el("section","atlas-view atlas-research-view"),nav=el("nav","atlas-research-nav"),
+  const root=el("section","atlas-research-view"),nav=el("nav","atlas-research-nav"),
     map=el("div"),pane=el("section","atlas-research-pane");
   nav.setAttribute("aria-label","Разделы атласа");pane.hidden=true;
   const tabs=[["map","Картины"],["sources","Источники"],["findings","Находки"],["links","Связи"],["checks","Проверка"],["history","История"]];
@@ -118,7 +120,11 @@ export function mountResearchAtlas(container,paintings,bookmark,chunks,mountMap)
         const search=q.value.trim().toLocaleLowerCase();
         const matches=sources.filter(s=>[s.title,s.language,s.type,s.note,s.url].some(x=>x.toLocaleLowerCase().includes(search)));
         list.replaceChildren();count.textContent=matches.length+" / "+sources.length+" источников";
-        for(const s of matches){const a=el("article","atlas-card");external(a,s);line(a,[s.language,s.type].filter(Boolean).join(" · "),"atlas-meta");line(a,s.note);line(a,s.captions,"atlas-meta");recordButtons(a,s.records);list.append(a);}
+        for(const s of matches){const a=el("article","atlas-card");external(a,s);line(a,[s.language,s.type].filter(Boolean).join(" · "),"atlas-meta");line(a,s.note);line(a,s.captions,"atlas-meta");recordButtons(a,s.records);
+          const findings=(index?.batches??[]).flatMap(b=>b.findings.filter(f=>f.sources.includes(s.id)).map(f=>({batch:b.id,finding:f.id,title:f.title})));
+          if(findings.length){const d=el("details"),sum=el("summary","","Находки из источника · "+findings.length);d.append(sum);
+            for(const f of findings){const b=el("button","atlas-research-record",f.title);b.type="button";b.addEventListener("click",()=>{show("findings");const target=[...pane.querySelectorAll("[data-finding]")].find(x=>x.dataset.batch===f.batch&&x.dataset.finding===f.finding);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});});d.append(b);}a.append(d);}
+          list.append(a);}
       }
       q.addEventListener("input",render);render();return;
     }
@@ -144,7 +150,7 @@ export function mountResearchAtlas(container,paintings,bookmark,chunks,mountMap)
     }
     pane.append(el("h2","","Новые находки"));
     for(const b of batches){pane.append(el("h3","",b.date));note(b.scope);
-      for(const f of b.findings){const a=card(f.title);line(a,statusText[f.status]??("Статус: "+f.status),"atlas-meta");line(a,f.works.join(" · "),"atlas-meta");line(a,f.summary);line(a,f.caveat);line(a,f.locator,"atlas-meta");for(const s of f.sources)external(a,sourceById.get(s));recordButtons(a,f.records);}}
+      for(const f of b.findings){const a=card(f.title);a.dataset.batch=b.id;a.dataset.finding=f.id;a.tabIndex=-1;line(a,Object.hasOwn(statusText,f.status)?statusText[f.status]:("Статус: "+f.status),"atlas-meta");line(a,f.works.join(" · "),"atlas-meta");line(a,f.summary);line(a,f.caveat);line(a,f.locator,"atlas-meta");for(const s of f.sources)external(a,sourceById.get(s));recordButtons(a,f.records);}}
   }
   show("map");
   return ()=>{if(disposed)return;disposed=true;clean();root.remove();};
