@@ -116,16 +116,24 @@ def run(browser, width):
         assert not p.locator("#openDrive[href]").count()
         p.click("#closePreview")
     assert calls.count(("media", FILE)) == 2
-    for mode in ("duplicate", "missing", "normal"):
+    for mode in ("duplicate", "missing", "null", "normal"):
+        # Keep the metadata valid so a JSON null reaches the parser.
+        bodies[INDEX] = b"null" if mode == "null" else RESEARCH
+        info[INDEX].update(size=str(len(bodies[INDEX])),
+                           sha256Checksum=hashlib.sha256(bodies[INDEX]).hexdigest())
         p.click("#catalogRefresh")
         p.wait_for_load_state("networkidle")
-        if mode == "duplicate":
+        if mode in ("duplicate", "null"):
+            expect(p.locator("#researchNotice")).to_be_visible()
             expect(p.locator("#researchNotice")).to_contain_text("Не удалось")
+            expect(card).to_have_count(0)
         elif mode == "missing":
             expect(p.locator("#researchSection")).to_be_hidden()
         else:
             expect(card).to_be_visible()
+            expect(p.locator("#researchNotice")).to_be_empty()
         assert p.locator("#catalogView").is_visible()
+    assert calls.count(("media", FILE)) == 2
     # A previous selection must not locate a file if it left the index.
     card.click()
     expect(p.locator(".atlas-view")).to_be_visible()
