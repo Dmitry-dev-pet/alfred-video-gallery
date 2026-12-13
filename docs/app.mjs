@@ -60,11 +60,19 @@ function updateAtlasPrompt(){
   if(atlasTarget){$("login").textContent="Открыть атлас через Google";$("switchAccount").hidden=true;}
   else updateSetup();
 }
-if(window.location?.hash){
-  try{atlasTarget=takeAtlasLink(window);}
-  catch{status("Некорректная ссылка на атлас.");}
+function readBookmark(){
+  if(window.location?.hash){
+    try{atlasTarget=takeAtlasLink(window);}
+    catch{status("Некорректная ссылка на атлас.");}
+  }
+  updateAtlasPrompt();
 }
-updateAtlasPrompt();
+readBookmark();
+window.addEventListener("hashchange",()=>{
+  if(!window.location.hash)return;
+  reset();
+  readBookmark();
+});
 $("cancelAtlas").addEventListener("click",()=>reset());
 if(!window.google?.accounts?.oauth2){
   const script=el("script");

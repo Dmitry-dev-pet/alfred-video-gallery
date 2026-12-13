@@ -117,6 +117,14 @@ def run(browser, denied=False):
     assert not errors and not unexpected, (errors, unexpected)
     assert page.evaluate("images.size===0 && localStorage.length===0 && sessionStorage.length===0")
     assert page.locator("#player *, #openDrive[href], .atlas-view").count() == 0
+    # Following a bookmark from a tab that already has the gallery loaded
+    # changes only the fragment. It must not reuse a session or issue a read.
+    before = list(calls)
+    page.evaluate("target=>{location.hash=target}", urlsplit(URL).fragment)
+    expect(page.locator("#atlasPrompt")).to_be_visible(timeout=2000)
+    assert page.url == ORIGIN and calls == before
+    page.click("#cancelAtlas")
+    expect(page.locator("#atlasPrompt")).to_be_hidden()
     context.close()
 
 
