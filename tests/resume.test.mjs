@@ -72,7 +72,7 @@ async function resumeTests(assert,appSource,impl){
     const a=mount({denyRoot:true});await a.login();assert(a.$("library").hidden&&a.listed.length===0&&a.lookups.length===0&&a.$("root").value===root.id);
   });
   await check("explicit sign-out removes saved folder",async()=>{
-    const a=mount();await a.login();a.$("logout").click();assert(!values.has(key)&&a.$("root").value===""&&!a.$("rememberFolder").checked&&a.$("library").hidden);
+    const a=mount();await a.login();a.$("catalogSearch").value="private search";a.$("logout").click();assert(a.$("catalogSearch").value==="");assert(!values.has(key)&&a.$("root").value===""&&!a.$("rememberFolder").checked&&a.$("library").hidden);
   });
   await check("opt-out stores nothing and removes prior preference",async()=>{
     storage.setItem(key,JSON.stringify({root:root.id,last:root.id}));const a=mount();a.$("rememberFolder").checked=false;a.$("rememberFolder").handlers.change();
@@ -88,6 +88,7 @@ async function resumeTests(assert,appSource,impl){
     const a=mount({store:{getItem(){throw Error("blocked");},setItem(){throw Error("blocked");},removeItem(){throw Error("blocked");}}});
     a.$("root").value=root.id;a.$("rememberFolder").checked=true;await a.login();
     assert(!a.$("library").hidden&&a.listed.length===0&&a.$("status").textContent.includes("Не удалось запомнить"));
+    a.$("logout").click();assert(a.$("library").hidden&&a.$("status").textContent.includes("Не удалось подтвердить"));
   });
   return tests;
 }

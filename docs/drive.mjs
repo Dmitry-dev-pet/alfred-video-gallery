@@ -1,3 +1,4 @@
+import {ATLAS_LIMIT} from "./atlas.mjs";
 export function driveRef(input) {
   const s=String(input??"").trim();
   if(/^[A-Za-z0-9_-]{10,150}$/.test(s)) return {id:s};
@@ -16,6 +17,7 @@ export function driveRef(input) {
 export function driveId(input){return driveRef(input).id;}
 
 export function kind(f) {
+  if(f.mimeType==="text/html")return "atlas";
   if(["video/mp4","video/webm","video/ogg"].includes(f.mimeType))return "video";
   if(["audio/mpeg","audio/mp4","audio/wav","audio/x-wav","audio/ogg","audio/webm","audio/flac","audio/x-flac","audio/aac"].includes(f.mimeType))return "audio";
   if(["image/jpeg","image/png","image/webp","image/gif","image/avif"].includes(f.mimeType))return "img";
@@ -24,6 +26,7 @@ export function kind(f) {
 
 export function previewable(f,limit=64*1024*1024){
   const n=Number(f.size);
+  if(kind(f)==="atlas")limit=Math.min(limit,ATLAS_LIMIT);
   return !!kind(f)&&f.capabilities?.canDownload===true&&Number.isSafeInteger(n)&&n>0&&n<=limit;
 }
 

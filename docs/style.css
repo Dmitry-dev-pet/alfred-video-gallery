@@ -112,3 +112,24 @@ header{padding-top:16px;padding-bottom:16px}.logo{background:#242427;border-radi
 .media-card>p{font-size:12px!important}
 #materialFiles .shot-row{padding:12px 0;gap:5px}
 @media(max-width:420px){.material-grid{grid-template-columns:minmax(0,1fr)}.material-art{height:145px}}
+
+/* Interactive research atlas */
+.atlas-view{width:100%;min-width:0}.atlas-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}.atlas-tools button[aria-pressed=true]{border-color:var(--accent);background:#244a76}.atlas-tools input{flex:1;min-width:160px;margin:0}.atlas-tools select{font:inherit;border:1px solid var(--line);border-radius:9px;padding:10px;color:var(--text);background:var(--bg)}.atlas-summary,.atlas-meta{color:var(--muted);font-size:13px}.atlas-layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px;align-items:start}.atlas-canvas{position:sticky;top:10px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}#player .atlas-canvas img{width:100%;height:auto;max-height:none;display:block}.atlas-pins{position:absolute;inset:0;pointer-events:none}.atlas-pin{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;border-radius:50%;border:1.5px solid white;color:white;background:#7b4126;width:28px;height:28px;padding:0;display:grid;place-items:center;font-size:10px;font-weight:700;z-index:2}.atlas-pin.active{background:#006b68;outline:2px solid white;z-index:3}.atlas-records{display:grid;gap:8px;max-height:75vh;overflow:auto;min-width:0}.atlas-card{border:1px solid var(--line);border-radius:9px;padding:12px;overflow-wrap:anywhere}.atlas-card.active{border-color:var(--accent)}.atlas-card-title{width:100%;text-align:left;background:transparent;padding:0 0 7px;border:0;font-weight:700}.atlas-detail{display:none}.atlas-card.active .atlas-detail{display:block}.atlas-source .atlas-meta{display:block}.atlas-card p{margin:6px 0}@media(max-width:800px){.atlas-layout{grid-template-columns:1fr}.atlas-canvas{position:relative;top:auto}.atlas-records{max-height:55vh}}
+.atlas-view {container-type:inline-size}
+.atlas-tools>* {max-width:100%;overflow-wrap:anywhere}
+.atlas-pin {min-height:0;box-shadow:0 1px 5px #000b}
+.atlas-leader {position:absolute;height:2px;transform-origin:left center;background:white;box-shadow:0 0 2px #111;pointer-events:none}
+.atlas-host {display:block;color:var(--muted);font-size:12px;direction:ltr}
+.atlas-bookmark {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+.atlas-bookmark button {font-size:14px}
+.atlas-empty {color:var(--muted);padding:14px}
+.atlas-card-title {min-height:0}
+.atlas-summary {margin:0 0 10px}
+#player:has(.atlas-view) {grid-template-columns:minmax(0,1fr)}
+#projectPlayer #player .atlas-canvas img {width:100%;max-height:none}
+@container (max-width: 720px) {
+  .atlas-layout {grid-template-columns:minmax(0,1fr)}
+  .atlas-canvas {position:relative;top:auto}
+  .atlas-records {max-height:55vh}
+  .atlas-tools>* {width:100%}
+}
