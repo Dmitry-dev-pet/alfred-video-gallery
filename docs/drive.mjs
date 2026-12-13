@@ -67,7 +67,7 @@ export function client(token,fetcher,signal){
     if(f.id!==id||f.trashed||f.mimeType===shortcut)throw Error("Unavailable item.");return remember(f);
   }
   async function list(input,requestSignal=signal,expectedParent=null,exactName=null){
-    if(exactName!==null&&exactName!=="catalog.json"&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(exactName))throw Error("Unsupported exact name.");
+    if(exactName!==null&&!["catalog.json","research.json"].includes(exactName)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(exactName))throw Error("Unsupported exact name.");
     const f=await metadata(input,requestSignal),id=f.id;
     if(expectedParent!==null&&(!f.parents?.includes(driveId(expectedParent))||f.parents.length!==1))throw Error("Folder is no longer a direct child.");
     if(f.mimeType!==folder||f.capabilities?.canListChildren===false)throw Error("Folder cannot be listed.");
@@ -130,7 +130,7 @@ export function client(token,fetcher,signal){
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   async function jsonDocument(id,parent,name,requestSignal=signal){
-    if(!["catalog.json","project.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
+    if(!["catalog.json","project.json","research.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
     parent=driveId(parent);
     const actual=await metadata(id,requestSignal),size=Number(actual.size);
     if(actual.name!==name||actual.parents?.length!==1||actual.parents[0]!==parent||!["application/json","text/plain","application/octet-stream"].includes(actual.mimeType)||actual.capabilities?.canDownload!==true||!Number.isSafeInteger(size)||size<=0||size>textLimit)throw Error("Invalid JSON document metadata.");
@@ -147,6 +147,13 @@ export function client(token,fetcher,signal){
     if(result.incomplete||result.files.length!==1||result.files[0].parents?.length!==1||result.files[0].parents[0]!==root)throw Error("В выбранной папке не найден единственный catalog.json. Проверьте папку в настройках.");
     return jsonDocument(result.files[0].id,root,"catalog.json",requestSignal);
   }
+  async function research(root,requestSignal=signal){
+    root=driveId(root);
+    const result=await list(root,requestSignal,null,"research.json");
+    if(result.incomplete||result.files.length>1)throw Error("Проверьте список исследований.");
+    if(!result.files.length)return null;
+    return (await jsonDocument(result.files[0].id,root,"research.json",requestSignal)).value;
+  }
   async function text(f,requestSignal=signal){
     if(!textPreviewable(f)||f.parents?.length!==1)throw Error("Use the Drive viewer.");
     const actual=await metadata(f.id,requestSignal);
@@ -156,5 +163,5 @@ export function client(token,fetcher,signal){
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   }
-  return {metadata,list,pathWithin,media,manifest,text,jsonDocument,catalog};
+  return {metadata,list,pathWithin,media,manifest,text,jsonDocument,catalog,research};
 }

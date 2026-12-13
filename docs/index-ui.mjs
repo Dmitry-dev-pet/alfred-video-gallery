@@ -50,6 +50,27 @@ export function parseIndex(raw){
   }).sort((a,b)=>b.latest-a.latest||a.id.localeCompare(b.id));
 }
 export async function readIndex(drive,root,signal){return parseIndex((await drive.catalog(root,signal)).value);}
+export function parseResearch(raw){
+  if(raw===null)return [];
+  const invalid="Некорректный список исследований.";
+  need(obj(raw)&&raw.schema==="alfred.research-index/1"&&Array.isArray(raw.atlases)&&raw.atlases.length<=24,invalid);
+  const seen=new Set();
+  return raw.atlases.map(row=>{
+    need(obj(row)&&str(row.title,100)&&id(row.drive_id)&&!seen.has(row.drive_id),invalid);
+    need(str(row.filename,255)&&/^[^/\\\x00-\x1f]+\.html$/i.test(row.filename),invalid);
+    need(row.description===undefined||str(row.description,220),invalid);
+    seen.add(row.drive_id);
+    return {title:row.title.trim(),description:row.description?.trim()||"",file:row.drive_id,name:row.filename};
+  });
+}
+
+// A digest is only a selection hint. It cannot be used to address a Drive file.
+export async function researchKey(file){
+  need(id(file),"Некорректный идентификатор.");
+  const bytes=new TextEncoder().encode("alfred.research/1:"+file);
+  const hash=await globalThis.crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+}
 export async function checkedReference(drive,r,p,mimes,signal){
   const f=await drive.metadata(r.drive_id,signal),n=Number(f.size);
   need(f.id===r.drive_id&&f.name===r.filename&&parent(f,p)&&mimes.includes(f.mimeType)&&Number.isSafeInteger(n)&&n>0&&(r.bytes===undefined||n===r.bytes)&&(!f.sha256Checksum||f.sha256Checksum===r.sha256),"Файл не соответствует манифесту или перенесён.");

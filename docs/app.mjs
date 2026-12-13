@@ -2,12 +2,12 @@ import {decodeAtlas,mountAtlas,ATLAS_LIMIT,takeAtlasLink,linkedAtlas} from "./at
 import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
-import {readIndex,readIndexedCover,readIndexedProject,resolveIndexedVariant,checkedReference,indexedMaterial,defaultLanguage,durationLabel,readSourceRecovery,resolveRecoveryAsset} from "./index-ui.mjs";
+import {readIndex,readIndexedCover,readIndexedProject,resolveIndexedVariant,checkedReference,indexedMaterial,defaultLanguage,durationLabel,readSourceRecovery,resolveRecoveryAsset,parseResearch,researchKey} from "./index-ui.mjs";
 let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,catalogBusy=false,catalogReady=false,catalogRows=[],catalogRoot=null,activeProject=null,selectedVideo=null,selectedVariant=null,archiveLoaded=false,archiveBusy=false,catalogScroll=0,catalogFocus=null;
 const catalogCovers=new Map(),failedPosters=new Set();
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
-let atlasCleanup=null;
+let atlasCleanup=null,researchOrigin=null;
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 let coverEpoch=0,coverAbort=null;const covers=new Map(),failedCovers=new Set();
 const materialThumbs=new Set();let materialRole=null,previewMode=null;
@@ -54,8 +54,21 @@ function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.
 // Remove the bookmark from this history entry before the external sign-in
 // library loads. A link selects a single file, never a new library preference.
 let atlasTarget=null;
+function returnKey(){
+  try{
+    const key=window.history?.state?.research;
+    return typeof key==="string"&&/^[a-f0-9]{64}$/.test(key)?key:null;
+  }catch{return null;}
+}
+function setReturnKey(key){
+  try{
+    if(key||returnKey())window.history.replaceState(key?{research:key}:null,"");
+  }catch{/* A blocked History API must not prevent ordinary browsing. */}
+  $("returnNotice").hidden=!returnKey();
+}
 function updateAtlasPrompt(){
   $("atlasPrompt").hidden=!atlasTarget;
+  $("returnNotice").hidden=!!atlasTarget||!returnKey();
   $("folderSettings").hidden=!!atlasTarget&&!!OAUTH_CLIENT_ID;
   if(atlasTarget){$("login").textContent="Открыть атлас через Google";$("switchAccount").hidden=true;}
   else updateSetup();
@@ -81,8 +94,17 @@ if(!window.google?.accounts?.oauth2){
   document.head.append(script);
 }
 function error(e){if(e.status===401)reset("Session expired. Sign in again.");else status(e.name==="AbortError"?"":e.message||"Request failed.");}
-function closePreview(){
+function closePreview(preserveReturn=false){
   atlasCleanup?.();atlasCleanup=null;
+  if(previewMode==="research"){
+    if(!preserveReturn)setReturnKey(null);
+    if(session&&!session.direct){
+      $("library").hidden=false;
+      researchOrigin?.focus();
+    }
+    researchOrigin=null;
+    $("closePreview").textContent="Закрыть";
+  }
   previewMode=null;
   previewEpoch++;previewAbort?.abort();previewAbort=null;
   for(const m of $("player").querySelectorAll("video,audio")){m.pause();m.removeAttribute("src");m.load();}
@@ -90,11 +112,12 @@ function closePreview(){
   $("previewName").textContent="";$("previewInfo").textContent="";$("openDrive").removeAttribute("href");$("preview").hidden=true;
   $("projectPlaceholder").hidden=false;
 }
-function reset(message="",discardDraft=false,retryAtlas=false){
+function reset(message="",discardDraft=false,retryAtlas=false,pageHide=false){
   if(discardDraft)rootDraft="";
   $("catalogSearch").value="";$("historyLabel").textContent="История версий";
   if(!retryAtlas)atlasTarget=null;
-  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();clearCatalog();
+  if(!pageHide&&!retryAtlas)setReturnKey(null);
+  authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview(pageHide);clearCovers();clearProject();clearCatalog();
   archiveLoaded=false;archiveBusy=false;trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
   $("library").hidden=true;$("logout").hidden=true;$("settings").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateAtlasPrompt();status(message);
 }
@@ -142,7 +165,7 @@ $("logout").addEventListener("click",()=>{
   reset(removed?"Вы вышли. Доступ приложения можно отозвать в настройках Google.":"Вы вышли. Не удалось подтвердить удаление сохранённой папки. Проверьте данные сайта в браузере.",true);
 });
 $("settings").addEventListener("click",()=>{reset();$("folderSettings").open=true;});
-window.addEventListener("pagehide",()=>reset("",true));
+window.addEventListener("pagehide",()=>reset("",true,false,true));
 function describe(f){return (kind(f)==="atlas"?"HTML · исследовательский атлас":f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
 function render(){
@@ -212,6 +235,41 @@ function clearCatalog(){
   catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogReady=false;catalogRows=[];catalogRoot=null;catalogFocus=null;catalogScroll=0;failedPosters.clear();
   for(const url of catalogCovers.values())URL.revokeObjectURL(url);catalogCovers.clear();
   $("catalogView").hidden=true;$("catalogCards").replaceChildren();$("catalogNotice").textContent="";$("catalogCount").textContent="";
+  $("researchSection").hidden=true;$("researchCards").replaceChildren();$("researchNotice").textContent="";
+}
+async function loadResearch(s,root,controller,current,canRestore){
+  const key=returnKey();
+  try{
+    const raw=await s.drive.research(root.id,controller.signal);
+    if(!current())return;
+    const rows=parseResearch(raw);
+    for(const row of rows){
+      const card=$("researchCard").content.firstElementChild.cloneNode(true);
+      card.querySelector("strong").textContent=row.title;
+      card.querySelector(".research-description").textContent=row.description;
+      card.addEventListener("click",()=>{if(current())openResearch(row,card);});
+      $("researchCards").append(card);
+    }
+    $("researchSection").hidden=!rows.length;
+    if(!key||!canRestore())return;
+    const matches=await Promise.all(rows.map(row=>researchKey(row.file)));
+    if(!canRestore()||returnKey()!==key)return;
+    const index=matches.indexOf(key);
+    if(index>=0)return openResearch(rows[index],$("researchCards").children[index]);
+    setReturnKey(null);
+    status("Предыдущий атлас недоступен в этом каталоге.");
+  }catch(e){
+    if(!current())return;
+    if(e.status===401){error(e);return;}
+    $("researchSection").hidden=false;
+    $("researchNotice").textContent="Не удалось загрузить исследования. Обновите каталог или проверьте research.json.";
+  }
+}
+function openResearch(row,card){
+  navEpoch++;lookupEpoch++;
+  archiveBusy=false;$("filesView").open=false;
+  researchOrigin=card;
+  return show({id:row.file,name:row.name,mimeType:"text/html"},false,row);
 }
 function renderCatalog(){
   const q=$("catalogSearch").value.trim().toLocaleLowerCase();
@@ -238,10 +296,13 @@ async function loadCatalog(){
   if(!session||!catalogRoot||catalogBusy)return;
   const s=session,root=catalogRoot,controller=new AbortController();catalogAbort=controller;catalogBusy=true;
   const current=()=>session===s&&catalogRoot===root&&catalogAbort===controller&&!controller.signal.aborted;
+  const nav=navEpoch,preview=previewEpoch;
+  const canRestore=()=>current()&&nav===navEpoch&&preview===previewEpoch&&!$("filesView").open;
   $("catalogNotice").textContent="Загрузка каталога…";
   try{
     const rows=await readIndex(s.drive,root.id,controller.signal);
     if(!current())return;catalogRows=rows;catalogReady=true;renderCatalog();
+    void loadResearch(s,root,controller,current,canRestore);
     for(const row of catalogRows.filter(r=>r.cover).slice(0,24)){
       if(!current())return;
       try{
@@ -511,14 +572,24 @@ async function navigate(path){
   }catch(e){if(session===s&&epoch===navEpoch){archiveLoaded=false;error(e);}}
   finally{if(session===s&&epoch===navEpoch)archiveBusy=false;}
 }
-async function show(f,play=false){
+async function show(f,play=false,research=null){
   if(!session)return;const s=session;closePreview();previewMode=activeProject?(play?"master":"material"):null;const epoch=previewEpoch;
   const controller=new AbortController();previewAbort=controller;
   const current=()=>session===s&&epoch===previewEpoch&&!controller.signal.aborted;
   if(activeProject){$("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=true;}else $("previewHome").append($("preview"));
   $("preview").hidden=false;$("previewName").textContent=activeProject&&play?[$("projectTitle").textContent,selectedVariant?.version].filter(Boolean).join(" · "):f.name||"Файл";$("previewInfo").textContent=describe(f);$("preview").scrollIntoView({block:"nearest"});
   try{
-    if(f.expectedSha256||(kind(f)==="atlas"&&!s.direct)){
+    if(research){
+      previewMode="research";$("library").hidden=true;
+      $("closePreview").textContent="← В галерею";
+      $("closePreview").focus({preventScroll:true});
+      $("previewName").textContent=research.title;
+      $("player").append(el("p","Открываем атлас…"));
+      f=await linkedAtlas(s.drive,{file:research.file,root:s.root},controller.signal);
+      if(!current())return;
+      if(f.name!==research.name)throw Error("Файл атласа изменился.");
+      $("previewInfo").textContent=describe(f);
+    }else if(f.expectedSha256||(kind(f)==="atlas"&&!s.direct)){
       // A folder may have moved after the manifest was inspected. Verify the complete
       // current path before exposing a link or retrieving any selected indexed media.
       $("player").append(el("p","Проверка ссылки…"));
@@ -538,7 +609,10 @@ async function show(f,play=false){
     if(readableText){const value=await s.drive.text(f,controller.signal);if(!current())return;$("player").replaceChildren(el("pre",value));return;}
     const chunks=await s.drive.media(f,controller.signal,kind(f)==="atlas"?ATLAS_LIMIT:undefined);if(!current())return;
     if(kind(f)==="atlas"){
+      const key=(research||s.direct)?await researchKey(f.id):null;
+      if(!current())return;
       atlasCleanup=mountAtlas($("player"),decodeAtlas(chunks),{file:f.id,root:s.root});
+      if(key)setReturnKey(key);
       $("preview").scrollIntoView({block:"start"});return;
     }
     blobURL=URL.createObjectURL(new Blob(chunks,{type:f.mimeType}));const type=kind(f),m=el(type);m.src=blobURL;
@@ -554,7 +628,7 @@ $("backCatalog").addEventListener("click",backToCatalog);
 $("playPreferred").addEventListener("click",()=>{if(activeProject&&selectedVideo)return show(selectedVideo,true);});
 $("languageSelect").addEventListener("change",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);$("historyView").open=false;if(v)return selectVariant(v);});
 $("returnCurrent").addEventListener("click",()=>{const v=activeProject?.p.current.find(v=>v.language===$("languageSelect").value);if(v)return selectVariant(v);});
-$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate(trail.length&&trail[0].id===catalogRoot.id?[...trail]:[catalogRoot]);if(!$("filesView").open&&!$("catalogView").hidden&&!activeProject){closePreview();clearCovers();}});
+$("filesView").addEventListener("toggle",()=>{if($("filesView").open&&!archiveLoaded&&!archiveBusy&&catalogRoot)return navigate(trail.length&&trail[0].id===catalogRoot.id?[...trail]:[catalogRoot]);if(!$("filesView").open&&!$("catalogView").hidden&&!activeProject&&previewMode!=="research"){closePreview();clearCovers();}});
 $("search").addEventListener("input",render);
 $("filter").addEventListener("change",render);
 $("sort").addEventListener("change",render);
