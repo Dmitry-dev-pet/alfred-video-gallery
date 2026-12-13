@@ -1,3 +1,4 @@
+import {decodeAtlas,mountAtlas,ATLAS_LIMIT,takeAtlasLink,linkedAtlas} from "./atlas.mjs";
 import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
@@ -6,6 +7,7 @@ let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,c
 const catalogCovers=new Map(),failedPosters=new Set();
 const $=id=>document.getElementById(id);
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
+let atlasCleanup=null;
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
 let coverEpoch=0,coverAbort=null;const covers=new Map(),failedCovers=new Set();
 const materialThumbs=new Set();let materialRole=null,previewMode=null;
@@ -28,7 +30,7 @@ $("root").value=remembered?.root||"";
 $("rememberFolder").checked=!!remembered;$("folderSettings").open=!remembered;
 function forgetPreference(){
   remembered=null;
-  try{window.localStorage.removeItem(preferenceKey);}catch{}
+  try{window.localStorage.removeItem(preferenceKey);return window.localStorage.getItem(preferenceKey)===null;}catch{return false;}
 }
 function savePreference(root,last){
   if(!$("rememberFolder").checked)return true;
@@ -48,8 +50,39 @@ $("rememberFolder").addEventListener("change",()=>{if(!$("rememberFolder").check
 updateSetup();
 function status(s){$("status").textContent=s;}
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
+
+// Remove the bookmark from this history entry before the external sign-in
+// library loads. A link selects a single file, never a new library preference.
+let atlasTarget=null;
+function updateAtlasPrompt(){
+  $("atlasPrompt").hidden=!atlasTarget;
+  $("folderSettings").hidden=!!atlasTarget&&!!OAUTH_CLIENT_ID;
+  if(atlasTarget){$("login").textContent="Открыть атлас через Google";$("switchAccount").hidden=true;}
+  else updateSetup();
+}
+function readBookmark(){
+  if(window.location?.hash){
+    try{atlasTarget=takeAtlasLink(window);}
+    catch{status("Некорректная ссылка на атлас.");}
+  }
+  updateAtlasPrompt();
+}
+readBookmark();
+window.addEventListener("hashchange",()=>{
+  if(!window.location.hash)return;
+  reset();
+  readBookmark();
+});
+$("cancelAtlas").addEventListener("click",()=>reset());
+if(!window.google?.accounts?.oauth2){
+  const script=el("script");
+  script.src="https://accounts.google.com/gsi/client";
+  script.addEventListener("error",()=>status("Не удалось загрузить вход Google."));
+  document.head.append(script);
+}
 function error(e){if(e.status===401)reset("Session expired. Sign in again.");else status(e.name==="AbortError"?"":e.message||"Request failed.");}
 function closePreview(){
+  atlasCleanup?.();atlasCleanup=null;
   previewMode=null;
   previewEpoch++;previewAbort?.abort();previewAbort=null;
   for(const m of $("player").querySelectorAll("video,audio")){m.pause();m.removeAttribute("src");m.load();}
@@ -57,29 +90,43 @@ function closePreview(){
   $("previewName").textContent="";$("previewInfo").textContent="";$("openDrive").removeAttribute("href");$("preview").hidden=true;
   $("projectPlaceholder").hidden=false;
 }
-function reset(message="",discardDraft=false){
+function reset(message="",discardDraft=false,retryAtlas=false){
   if(discardDraft)rootDraft="";
+  $("catalogSearch").value="";$("historyLabel").textContent="История версий";
+  if(!retryAtlas)atlasTarget=null;
   authEpoch++;navEpoch++;clearTimeout(timer);timer=null;session?.controller.abort();session=null;closePreview();clearCovers();clearProject();clearCatalog();
   archiveLoaded=false;archiveBusy=false;trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
-  $("library").hidden=true;$("logout").hidden=true;$("settings").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateSetup();status(message);
+  $("library").hidden=true;$("logout").hidden=true;$("settings").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateAtlasPrompt();status(message);
 }
 function startLogin(forceAccount=false){
   let root,rootInput,id;
-  try{rootInput=$("root").value.trim();root=driveId(rootInput);id=(OAUTH_CLIENT_ID||$("client").value).trim();
+  try{rootInput=atlasTarget?.root||$("root").value.trim();root=driveId(rootInput);id=(OAUTH_CLIENT_ID||$("client").value).trim();
     if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(id))throw Error("A configured Google OAuth web Client ID is required.");
     if(!window.google?.accounts?.oauth2)throw Error("Google sign-in is still loading.");}
   catch(e){status(e.message);return;}
-  const resume=!forceAccount&&canResume();
-  rootDraft=rootInput;
+  const resume=!atlasTarget&&!forceAccount&&canResume();
+  if(!atlasTarget)rootDraft=rootInput;
   const epoch=++authEpoch;$("login").disabled=true;$("switchAccount").disabled=true;$("logout").hidden=false;status("Waiting for Google consent…");
-  const failed=()=>{if(epoch===authEpoch)reset("Sign-in was not completed. Try again.");};
+  const failed=()=>{if(epoch===authEpoch)reset("Sign-in was not completed. Try again.",false,true);};
   try{const oauth=google.accounts.oauth2.initTokenClient({client_id:id,scope,include_granted_scopes:false,error_callback:failed,
     callback:async response=>{
       if(epoch!==authEpoch)return;
-      if(!response?.access_token||response.error||!google.accounts.oauth2.hasGrantedAllScopes(response,scope)||String(response.scope||"").split(/\s+/).some(s=>s&&s!==scope)){failed();return;}
+      if(!response?.access_token||response.error||typeof response.scope!=="string"||response.scope.trim()!==scope||!google.accounts.oauth2.hasGrantedAllScopes(response,scope)){failed();return;}
       const seconds=Number(response.expires_in);if(!Number.isFinite(seconds)||seconds<=0){failed();return;}
       const controller=new AbortController(),drive=client(response.access_token,fetch.bind(window),controller.signal);session={controller,drive,root};
       timer=setTimeout(()=>reset("Session expired. Sign in again."),Math.min(seconds*1000,2147483647));
+      if(atlasTarget){
+        try{
+          const f=await linkedAtlas(drive,atlasTarget,controller.signal);
+          if(epoch!==authEpoch)return;
+          atlasTarget=null;session.direct=true;
+          $("setup").hidden=true;$("client").value="";$("root").value="";
+          status("");await show(f);
+        }catch{
+          if(epoch===authEpoch)reset("Атлас недоступен. Проверьте ссылку и аккаунт Google.",false,true);
+        }
+        return;
+      }
       try{const f=await drive.metadata(rootInput);if(epoch!==authEpoch)return;if(f.mimeType!==folder)throw Error("Choose a folder, not a file.");
         $("setup").hidden=true;$("library").hidden=false;$("settings").hidden=false;$("client").value="";$("root").value="";
         await openLibrary(f);}
@@ -91,12 +138,12 @@ function startLogin(forceAccount=false){
 $("login").addEventListener("click",()=>startLogin());
 $("switchAccount").addEventListener("click",()=>startLogin(true));
 $("logout").addEventListener("click",()=>{
-  forgetPreference();$("rememberFolder").checked=false;
-  reset("Вы вышли. Сохранённая папка удалена с устройства. Доступ приложения можно отозвать в настройках Google.",true);
+  const removed=forgetPreference();$("rememberFolder").checked=false;
+  reset(removed?"Вы вышли. Доступ приложения можно отозвать в настройках Google.":"Вы вышли. Не удалось подтвердить удаление сохранённой папки. Проверьте данные сайта в браузере.",true);
 });
 $("settings").addEventListener("click",()=>{reset();$("folderSettings").open=true;});
 window.addEventListener("pagehide",()=>reset("",true));
-function describe(f){return (f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
+function describe(f){return (kind(f)==="atlas"?"HTML · исследовательский атлас":f.mimeType===folder?"Folder":({video:"Video",audio:"Audio",img:"Image"}[category(f)]||"File"))+(f.size?" · "+(Number(f.size)/1048576).toFixed(1)+" MB":"")+(f.modifiedTime?" · "+new Date(f.modifiedTime).toLocaleDateString():"");}
 function visibleItems(){return selectItems(items,$("search").value,$("filter").value||"all",$("sort").value||"name");}
 function render(){
   const focused=Array.from($("items").children).find(b=>b===document.activeElement);
@@ -105,7 +152,7 @@ function render(){
   $("thumbnails").disabled=!!coverAbort||thumbnailBatch(visible,covers,failedCovers).length===0;
   for(const f of visible){
     const type=category(f),b=el("button");b.type="button";b.className="tile "+type;b.dataset.fileId=f.id;
-    const symbol=el("span",({folder:"▰",video:"▶",audio:"♫",img:"▧",document:"□"})[type]);symbol.className="symbol";symbol.setAttribute("aria-hidden","true");
+    const symbol=el("span",kind(f)==="atlas"?"▤":({folder:"▰",video:"▶",audio:"♫",img:"▧",document:"□"})[type]);symbol.className="symbol";symbol.setAttribute("aria-hidden","true");
     if(covers.has(f.id)){const img=el("img");img.src=covers.get(f.id);img.alt="";symbol.textContent="";symbol.append(img);}
     b.append(symbol,el("strong",f.name||"Untitled"),el("span",describe(f)));
     b.addEventListener("click",()=>{if(f.mimeType===folder)navigate([...trail,f]);else show(f);});$("items").append(b);
@@ -471,13 +518,13 @@ async function show(f,play=false){
   if(activeProject){$("projectPlayer").append($("preview"));$("projectPlaceholder").hidden=true;}else $("previewHome").append($("preview"));
   $("preview").hidden=false;$("previewName").textContent=activeProject&&play?[$("projectTitle").textContent,selectedVariant?.version].filter(Boolean).join(" · "):f.name||"Файл";$("previewInfo").textContent=describe(f);$("preview").scrollIntoView({block:"nearest"});
   try{
-    if(f.expectedSha256){
+    if(f.expectedSha256||(kind(f)==="atlas"&&!s.direct)){
       // A folder may have moved after the manifest was inspected. Verify the complete
       // current path before exposing a link or retrieving any selected indexed media.
       $("player").append(el("p","Проверка ссылки…"));
       const path=await s.drive.pathWithin(f.id,s.root,controller.signal);if(!current())return;
       const actual=path.at(-1);
-      if(path[0]?.id!==s.root||actual?.id!==f.id||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==f.parents?.[0]||(actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Файл перемещён или изменился.");
+      if(path[0]?.id!==s.root||actual?.id!==f.id||actual.name!==f.name||actual.mimeType!==f.mimeType||Number(actual.size)!==Number(f.size)||actual.parents?.length!==1||actual.parents[0]!==f.parents?.[0]||(f.expectedSha256&&actual.sha256Checksum&&actual.sha256Checksum!==f.expectedSha256))throw Error("Файл перемещён или изменился.");
       if(activeProject){
         const categoryPath=path.at(-2),projectPath=path.at(-3),expectedProject=activeProject.p.project;
         if(categoryPath?.id!==f.parents?.[0]||categoryPath.parents?.length!==1||categoryPath.parents[0]!==expectedProject.id||projectPath?.id!==expectedProject.id||!activeProject.p.folders.some(x=>x.file.id===categoryPath.id&&x.name===categoryPath.name))throw Error("Файл больше не находится в выбранном проекте.");
@@ -489,13 +536,17 @@ async function show(f,play=false){
     if(!previewable(f)&&!readableText){$("player").replaceChildren(el("p","Формат или размер не поддерживается. Откройте файл в Google Drive."));return;}
     $("player").replaceChildren(el("p","Загрузка…"));
     if(readableText){const value=await s.drive.text(f,controller.signal);if(!current())return;$("player").replaceChildren(el("pre",value));return;}
-    const chunks=await s.drive.media(f,controller.signal);if(!current())return;
+    const chunks=await s.drive.media(f,controller.signal,kind(f)==="atlas"?ATLAS_LIMIT:undefined);if(!current())return;
+    if(kind(f)==="atlas"){
+      atlasCleanup=mountAtlas($("player"),decodeAtlas(chunks),{file:f.id,root:s.root});
+      $("preview").scrollIntoView({block:"start"});return;
+    }
     blobURL=URL.createObjectURL(new Blob(chunks,{type:f.mimeType}));const type=kind(f),m=el(type);m.src=blobURL;
     if(type==="img")m.alt=f.name||"Изображение";else{m.controls=true;m.preload="metadata";if(type==="video")m.playsInline=true;}
     m.addEventListener("error",()=>{if(current())$("previewInfo").textContent="Браузер не может воспроизвести файл. Откройте его в Drive.";});
     $("player").replaceChildren(m);$("preview").scrollIntoView({block:"nearest"});
     if(play&&type==="video"){try{await m.play();}catch{}}
-  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p","Не удалось открыть файл: "+(e.message||"ошибка чтения")));}
+  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p",kind(f)==="atlas"?"Атлас повреждён или недоступен.":"Не удалось открыть файл: "+(e.message||"ошибка чтения")));}
 }
 $("catalogSearch").addEventListener("input",renderCatalog);
 $("catalogRefresh").addEventListener("click",()=>{if(catalogRoot)return openLibrary(catalogRoot);});
@@ -510,7 +561,7 @@ $("sort").addEventListener("change",render);
 $("up").addEventListener("click",()=>{if(trail.length>1)navigate(trail.slice(0,-1));});
 $("thumbnails").addEventListener("click",loadCovers);
 $("refresh").addEventListener("click",()=>{if(trail.length)navigate([...trail]);});
-$("closePreview").addEventListener("click",closePreview);
+$("closePreview").addEventListener("click",()=>session?.direct?reset():closePreview());
 $("openKnown").addEventListener("click",async()=>{
   if(!session)return;const s=session,lookup=++lookupEpoch,nav=navEpoch,preview=previewEpoch;
   const current=()=>session===s&&lookup===lookupEpoch&&nav===navEpoch&&preview===previewEpoch;

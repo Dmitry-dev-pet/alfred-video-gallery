@@ -2,7 +2,7 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script src="https://accounts.google.com/gsi/client" async defer></script><script type="module" src="./app.mjs"></script></head>
+<title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script type="module" src="./app.mjs"></script></head>
 <body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная видеотека</p></div></div><div class="header-actions"><button id="settings" type="button" class="quiet" hidden>Папка</button><button id="logout" type="button" hidden>Выйти</button></div></header>
 <main><section id="setup" class="panel"><h2>Вход в видеотеку</h2><p>Видео и материалы остаются на вашем Google Drive.</p>
 <details id="folderSettings" open><summary>Папка видеотеки</summary>
@@ -11,6 +11,8 @@
 <label class="remember"><input id="rememberFolder" type="checkbox"> Запомнить папку на этом устройстве</label>
 <p class="notice">Сохраняются только ID папок в браузере, доступные другим страницам того же origin. Выход удаляет сохранённые ID.</p></details>
 <p class="notice">Google разрешает чтение всех доступных вашему аккаунту файлов Drive. Сайт ограничивает навигацию выбранной папкой. Токен не сохраняется.</p>
+<div id="atlasPrompt" hidden><p>Откроется только атлас по приватной ссылке. Выберите аккаунт с доступом к файлу.</p>
+<button type="button" id="cancelAtlas">Вернуться в галерею</button></div>
 <button id="login" class="primary" type="button">Подключить Google Drive</button> <button id="switchAccount" type="button" hidden>Другой аккаунт Google</button></section>
 <p id="status" role="status" aria-live="polite"></p>
 <div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Закрыть</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Открыть в Google Drive ↗</a></section></div>
