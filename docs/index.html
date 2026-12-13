@@ -3,9 +3,10 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script type="module" src="./app.mjs"></script></head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная видеотека</p></div></div><div class="header-actions"><button id="settings" type="button" class="quiet" hidden>Папка</button><button id="logout" type="button" hidden>Выйти</button></div></header>
-<main><section id="setup" class="panel"><h2>Вход в видеотеку</h2><p>Видео и материалы остаются на вашем Google Drive.</p>
-<details id="folderSettings" open><summary>Папка видеотеки</summary>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная галерея</p></div></div><div class="header-actions"><button id="settings" type="button" class="quiet" hidden>Папка</button><button id="logout" type="button" hidden>Выйти</button></div></header>
+<main><section id="setup" class="panel"><h2>Вход в галерею</h2><p>Видео и исследования остаются на вашем Google Drive.</p>
+<p id="returnNotice" class="notice" hidden>После входа откроется последний атлас, если он доступен в выбранной папке.</p>
+<details id="folderSettings" open><summary>Папка галереи</summary>
 <label>Ссылка на папку с catalog.json<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
 <label id="devConfig">OAuth Client ID (для разработки)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
 <label class="remember"><input id="rememberFolder" type="checkbox"> Запомнить папку на этом устройстве</label>
@@ -17,7 +18,28 @@
 <p id="status" role="status" aria-live="polite"></p>
 <div id="previewHome"><section id="preview" class="panel" hidden><div class="toolbar"><h2 id="previewName"></h2><button id="closePreview" type="button">Закрыть</button></div><p id="previewInfo"></p><div id="player"></div><a id="openDrive" target="_blank" rel="noopener noreferrer">Открыть в Google Drive ↗</a></section></div>
 <section id="library" hidden>
-  <section id="catalogView" hidden aria-label="Видеотека">
+  <section id="catalogView" hidden aria-label="Галерея">
+    <section id="researchSection" aria-labelledby="researchHeading" hidden>
+      <h2 id="researchHeading">Исследования</h2>
+      <div id="researchCards"></div>
+      <p class="notice" id="researchNotice" role="status"></p>
+    </section>
+    <template id="researchCard">
+      <button type="button" class="research-card">
+        <svg class="research-art" aria-hidden="true" viewBox="0 0 124 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width="124" height="86" fill="#283f42"/>
+          <circle cx="87" cy="27" r="15" fill="#f3ca84"/>
+          <path fill="#608379" d="M0 37Q18 19 41 35T97 35L124 28V86H0Z"/>
+          <path fill="#34575a" d="M0 53Q25 37 62 47T124 42V86H0Z"/>
+          <path fill="#182f35" d="M0 66Q44 77 73 59T124 57V86H0Z"/>
+          <path d="M4 78Q45 57 78 69T128 62M-4 60Q28 40 77 55T127 53M0 49Q20 27 48 40T123 37" stroke="#d7ddbe" stroke-opacity=".42"/>
+          <path d="M39 54V28M30 28a9 9 0 1 1 18 0a9 9 0 1 1-18 0" stroke="#fff1cd" stroke-width="2.5"/>
+          <circle cx="39" cy="28" r="4" fill="#fff1cd"/>
+        </svg>
+        <span class="research-copy"><span>Интерактивный атлас</span><strong></strong><span class="research-description"></span></span>
+        <span class="research-action" aria-hidden="true">Открыть <span>→</span></span>
+      </button>
+    </template>
     <div class="library-heading"><div><h2>Видеотека</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet" aria-label="Обновить каталог">↻ Обновить</button></div>
     <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Найти ролик…" aria-label="Поиск роликов"><span class="sort-label">Сначала новые</span></div>
     <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p>

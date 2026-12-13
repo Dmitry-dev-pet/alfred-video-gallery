@@ -24,7 +24,7 @@ async function runAppRaceTests(assert,appSource,impl){
   const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
   const root={id:"root00000001",mimeType:folder,name:"Root"},old={id:"oldFile00001",mimeType:"application/pdf",name:"Old"},newer={id:"newFile00001",mimeType:"application/pdf",name:"New"},other={id:"otherFile001",mimeType:"application/pdf",name:"Other"};
   const firstList=deferred(),lookups=[];let calls=0,oauthDone;
-  const c={metadata:async()=>root,catalog:async()=>({value:{schema:"alfred.reel-catalog/1",projects:[]}}),list:()=>++calls===1?firstList.promise:Promise.resolve({files:[newer],incomplete:false}),pathWithin:(input,rootId)=>{assert(rootId===root.id);const pending=deferred();lookups.push({input,...pending});return pending.promise;}};
+  const c={metadata:async()=>root,research:async()=>null,catalog:async()=>({value:{schema:"alfred.reel-catalog/1",projects:[]}}),list:()=>++calls===1?firstList.promise:Promise.resolve({files:[newer],incomplete:false}),pathWithin:(input,rootId)=>{assert(rootId===root.id);const pending=deferred();lookups.push({input,...pending});return pending.promise;}};
   const google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:({callback})=>({requestAccessToken:()=>{oauthDone=callback({access_token:"mock",scope,expires_in:3600});}})}}};
   const window={google,addEventListener(){}};
   const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...index,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:()=>1,clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};

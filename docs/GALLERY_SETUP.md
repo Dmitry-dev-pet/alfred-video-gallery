@@ -42,12 +42,34 @@ The primary library uses the unique root catalog.json with schema alfred.reel-ca
 The folder button reopens authenticated setup without storing any access token. A root preference is saved only after authenticated folder metadata validation. Before an indexed media preview, revalidate the entire current ancestry to the selected root, exact metadata, and (for downloaded bytes) SHA-256. A moved or changed reference does not trigger a fallback scan.
 
 
+## Research cards
+
+Place a single private `research.json` beside `catalog.json` in the selected Drive folder. Keep the index and its referenced files private. A sample with synthetic values follows.
+
+```json
+{
+  "schema": "alfred.research-index/1",
+  "atlases": [
+    {
+      "title": "Sample atlas",
+      "description": "Two paintings",
+      "drive_id": "sample000001",
+      "filename": "latest.html"
+    }
+  ]
+}
+```
+
+The optional index supports up to 24 different file IDs, titles up to 100 characters and optional descriptions up to 220 characters. The same 256 KiB UTF-8 limit and metadata checks apply as for the video catalog. Missing indexes hide the section. Duplicate or malformed indexes display a notice and leave the video catalog available. The viewer checks the current folder ancestry, exact filename, type, size and download permission before reading an atlas. Replace file contents in place and keep the same ID and filename to update a card without redeploying. Reopen the card to read the new content.
+
+On reload, the current history entry holds only a one-way selection hint for the atlas. After sign-in the viewer compares it with the freshly loaded private index and rechecks access. The hint cannot locate a file by itself. Use the existing folder preference to skip entering the catalog folder again on a trusted device. Closing the atlas, changing folders or signing out clears the hint. The viewer never stores the token for a reload.
+
 ## Private atlas bookmarks
 
-Use the copy button in a supported atlas preview. The private link contains a fragment of the form `#atlas=<file-id>&root=<folder-id>`. Keep these links private. A bookmark is a locator, never an access grant. It has no resource key, token, project name or server-side mapping. The viewer removes the fragment from the current history entry before loading Google Identity Services. Use the original bookmark to reopen after closing or reloading. A copy may survive outside the app in bookmarks, browser history or clipboard.
+Use the copy button in a supported atlas preview. The private link contains a fragment of the form `#atlas=<file-id>&root=<folder-id>`. Keep these links private. A bookmark is a locator, never an access grant. It has no resource key, token, project name or server-side mapping. The viewer removes the fragment from the current history entry before loading Google Identity Services. After a reload, a bookmarked atlas can reopen through a matching research card in your authorized catalog. Otherwise reopen the original bookmark. A copy may survive outside the app in bookmarks, browser history or clipboard.
 
 On a user-initiated Google sign-in, a valid bookmark opens only that file after checking the folder ancestry, type, download permission and size. It does not list the folder, open a catalog or update folder preferences. The file must still be readable under the specified root. Denial, a missing parent, a shortcut or an incompatible file cannot trigger an archive scan. Closing the linked view ends its browser session. Explicit logout clears the gallery state. Revoking the grant in Google is a separate action.
 
 The trusted renderer extracts one JSON payload from the supported standalone or versioned envelope. It accepts UTF-8 HTML up to 8 MiB, at most 24 paintings, 600 records and 4096 references, with embedded JPEG previews limited to 16 million pixels and 8192 pixels per side. HTML, scripts and embedded markup never become page content. Source navigation requires a click on a validated HTTPS link. No script permissions are added to the CSP.
 
-Run `node --test tests/*.test.mjs`. With Python Playwright and its Chromium installed, run `python3 tests/gallery_chromium.py`. The latter intercepts all requests and uses synthetic data. Live OAuth, account boundaries and the deployed HTTPS origin still need separate verification.
+Run `node --test tests/*.test.mjs`. With Python Playwright and its Chromium installed, run `python3 tests/gallery_chromium.py` and `python3 tests/research_chromium.py`. Both browser tests intercept all requests and use synthetic data. Live OAuth, account boundaries and the deployed HTTPS origin still need separate verification.

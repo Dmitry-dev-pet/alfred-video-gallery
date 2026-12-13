@@ -30,7 +30,7 @@ async function resumeTests(assert,appSource,impl){
     const c={
       metadata:async input=>{if(denyRoot)throw Error("Not permitted");assert(impl.driveId(input)===root.id);return root;},
       pathWithin:async(input,r)=>{lookups.push([input,r]);assert(r===root.id);if(denyLast||input!==sub.id)throw Error("Outside or missing");return [root,sub];},
-      catalog:async()=>({value:{schema:"alfred.reel-catalog/1",projects:[]}}),
+      research:async()=>null,catalog:async()=>({value:{schema:"alfred.reel-catalog/1",projects:[]}}),
       list:async id=>{listed.push(id);return {files:id===root.id?[sub]:[],incomplete:false};}
     };
     const params={document,window,google,fetch:()=>{throw Error("Unexpected external request");},OAUTH_CLIENT_ID:"mock.apps.googleusercontent.com",...impl,...ui,...index,client:()=>c,AbortController:class{constructor(){this.signal={};}abort(){}},setTimeout:fn=>{expiry=fn;return 1;},clearTimeout:()=>{},URL:{revokeObjectURL(){}},Blob:class{}};
