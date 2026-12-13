@@ -152,7 +152,9 @@ export function client(token,fetcher,signal){
     const result=await list(root,requestSignal,null,"research.json");
     if(result.incomplete||result.files.length>1)throw Error("Проверьте список исследований.");
     if(!result.files.length)return null;
-    return (await jsonDocument(result.files[0].id,root,"research.json",requestSignal)).value;
+    const {value}=await jsonDocument(result.files[0].id,root,"research.json",requestSignal);
+    if(value===null)throw Error("Проверьте список исследований.");
+    return value;
   }
   async function text(f,requestSignal=signal){
     if(!textPreviewable(f)||f.parents?.length!==1)throw Error("Use the Drive viewer.");

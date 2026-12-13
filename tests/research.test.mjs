@@ -30,7 +30,8 @@ test("Tab return hint is stable and cannot supply an address",async()=>{
 });
 
 test("Optional research index uses one exact name, rejects ambiguity, moves and altered bytes",async()=>{
-  const root="root00000001",payload=Buffer.from(JSON.stringify(raw));
+  const root="root00000001";
+  let payload=Buffer.from(JSON.stringify(raw));
   const file={id:"research0001",name:"research.json",mimeType:"application/json",parents:[root],
     size:String(payload.length),sha256Checksum:hash(payload),capabilities:{canDownload:true}};
   let listing={files:[]},actual=file,reads=0;
@@ -57,4 +58,9 @@ test("Optional research index uses one exact name, rejects ambiguity, moves and 
   actual=file;listing={files:[file,{...file,id:"research0002"}]};await assert.rejects(d.research(root));
   listing={files:[file],incompleteSearch:true};await assert.rejects(d.research(root));
   assert.equal(reads,2);
+  payload=Buffer.from("null");
+  actual={...file,size:String(payload.length),sha256Checksum:hash(payload)};
+  listing={files:[actual]};
+  await assert.rejects(d.research(root),/список исследований/);
+  assert.equal(reads,3);
 });
