@@ -21,7 +21,7 @@ GIS = """window.google={accounts:{oauth2:{
 JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
 
 
-def fixture():
+def fixture(include_research=False):
     records = [
         dict(id=key, title_ru=label, verification="museum", observation_ru="Observation",
              interpretation_ru="Test", anchor={"u": .5, "v": .5}, delta="new",
@@ -31,12 +31,25 @@ def fixture():
     data = dict(records=records, sources=[dict(id="ref", title="Source", url="https://example.test/")])
     pack = [dict(data=dict(data, painting_ru=name), preview="data:image/jpeg;base64," + JPEG)
             for name in ("One", "Two")]
-    return ("<script>window.untrusted=true</script><img src=https://example.test/unexpected>"
-            "<script>const pack=" + json.dumps(pack) + ";let index=0;</script>").encode()
+    html = ("<script>window.untrusted=true</script><img src=https://example.test/unexpected>"
+            "<script>const pack=" + json.dumps(pack) + ";let index=0;</script>")
+    if include_research:
+        ref = dict(painting=1, id="A-02")
+        source = dict(id="fixture-source", title="Museum fixture", url="https://example.test/",
+                      language="de", type="museum", note="<img src=oops>", records=[ref])
+        finding = dict(id="fixture-finding", title="Finding fixture", status="requires_reconciliation",
+                       summary="New observation", caveat="Needs checking", works=["Future work"],
+                       records=[ref], sources=[source["id"]], locator="p. 7")
+        batch = dict(id="fixture-batch", date="2026-01-01", scope="Fixture research",
+                     findings=[finding], limitations=["No transcription"])
+        link = dict(title="Cross-link fixture", **{"from": ref}, targets=["Future work"], note="Not proof")
+        index = dict(schema="alfred.atlas-research/1", sources=[source], batches=[batch], links=[link])
+        html += '<script type="application/json" id="alfred-research-data">' + json.dumps(index).replace("<", "\\u003c") + "</script>"
+    return html.encode()
 
 
 def run(browser, denied=False):
-    data = fixture()
+    data = fixture(include_research=True)
     calls, unexpected, errors = [], [], []
     context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
     context.add_init_script("""
@@ -59,7 +72,7 @@ def run(browser, denied=False):
             name = url.path[1:] or "index.html"
             assert not url.query and name in {
                 "index.html", "style.css", "app.mjs", "drive.mjs", "atlas.mjs",
-                "config.mjs", "index-ui.mjs", "gallery-ui.mjs"
+                "config.mjs", "index-ui.mjs", "gallery-ui.mjs", "atlas-research.mjs"
             }
             mime = "application/javascript" if name.endswith(".mjs") else None
             return route.fulfill(path=DOCS / name, content_type=mime)
@@ -113,6 +126,24 @@ def run(browser, denied=False):
         expect(page.locator(".atlas-card")).to_have_count(1)
         page.locator(".atlas-tools select").select_option("noanchor")
         expect(page.locator(".atlas-pin")).to_have_count(0)
+        nav = page.locator(".atlas-research-nav")
+        pane = page.locator(".atlas-research-pane")
+        nav.get_by_role("button", name="Источники", exact=True).click()
+        pane.get_by_role("searchbox").fill("museum")
+        expect(pane.locator(".atlas-card")).to_have_count(1)
+        assert pane.locator("img, script, iframe").count() == 0
+        pane.get_by_text("Связанные записи · 1", exact=True).click()
+        pane.get_by_role("button", name="Two · A-02 · <img src=oops>", exact=True).click()
+        expect(page.locator(".atlas-card.active")).to_have_attribute("data-record", "A-02")
+        expect(page.get_by_role("button", name="Two", exact=True)).to_have_attribute("aria-pressed", "true")
+        nav.get_by_role("button", name="Источники", exact=True).click()
+        pane.get_by_text("Находки из источника · 1", exact=True).click()
+        pane.get_by_role("button", name="Finding fixture", exact=True).click()
+        expect(pane.locator("[data-finding]")).to_contain_text("Needs checking")
+        for tab, value in [("Связи", "Cross-link fixture"), ("Проверка", "Finding fixture"), ("История", "Fixture research")]:
+            nav.get_by_role("button", name=tab, exact=True).click()
+            expect(pane).to_contain_text(value)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth && images.size===1")
         page.click("#logout")
     assert not errors and not unexpected, (errors, unexpected)
     assert page.evaluate("images.size===0 && localStorage.length===0 && sessionStorage.length===0")

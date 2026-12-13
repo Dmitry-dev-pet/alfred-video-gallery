@@ -152,3 +152,8 @@ header{padding-top:16px;padding-bottom:16px}.logo{background:#242427;border-radi
   .atlas-records {max-height:55vh}
   .atlas-tools>* {width:100%}
 }
+
+/* Atlas research sections: keep the original map and bookmark intact. */
+.atlas-research-view{width:100%;min-width:0}
+.atlas-research-nav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.atlas-research-nav button[aria-pressed=true]{border-color:var(--accent);background:#244a76}.atlas-research-pane{min-width:0;overflow-wrap:anywhere}.atlas-research-pane:not([hidden]),.atlas-research-list{display:grid;gap:10px}.atlas-research-pane h2,.atlas-research-pane h3{margin:4px 0}.atlas-research-record{display:block;width:100%;margin-top:8px;text-align:left;overflow-wrap:anywhere}.atlas-research-pane summary{cursor:pointer}.atlas-research-pane input{max-width:100%;width:100%}.atlas-research-pane a{overflow-wrap:anywhere}
+@media(max-width:500px){.atlas-research-nav button{flex:1 1 43%;padding:8px}}
