@@ -152,3 +152,5 @@ header{padding-top:16px;padding-bottom:16px}.logo{background:#242427;border-radi
   .atlas-records {max-height:55vh}
   .atlas-tools>* {width:100%}
 }
+
+.standalone-view{width:100%;min-width:0;display:grid;gap:12px}.standalone-frame{width:100%;height:82vh;height:82dvh;min-height:360px;border:1px solid var(--line);background:#fff}

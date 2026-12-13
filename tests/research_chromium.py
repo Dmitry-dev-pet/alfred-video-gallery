@@ -36,7 +36,7 @@ def run(browser, width):
         if u.hostname != "www.googleapis.com":
             assert "authorization" not in req.headers
         if req.url.startswith(ORIGIN):
-            assert not u.query and u.path[1:] in ("", "app.mjs", "style.css", "drive.mjs", "atlas.mjs",
+            assert not u.query and u.path[1:] in ("", "app.mjs", "style.css", "drive.mjs", "atlas.mjs", "standalone.mjs",
                                                   "index-ui.mjs", "gallery-ui.mjs", "config.mjs")
             return route.fulfill(path=DOCS / (u.path[1:] or "index.html"),
                                  content_type="application/javascript" if u.path.endswith(".mjs") else None)

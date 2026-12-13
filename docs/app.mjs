@@ -1,4 +1,5 @@
 import {decodeAtlas,mountAtlas,ATLAS_LIMIT,takeAtlasLink,linkedAtlas} from "./atlas.mjs";
+import {readStandalone,mountStandalone} from "./standalone.mjs";
 import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
@@ -611,7 +612,8 @@ async function show(f,play=false,research=null){
     if(kind(f)==="atlas"){
       const key=(research||s.direct)?await researchKey(f.id):null;
       if(!current())return;
-      atlasCleanup=mountAtlas($("player"),decodeAtlas(chunks),{file:f.id,root:s.root});
+      const html=readStandalone(chunks);
+      atlasCleanup=html===null?mountAtlas($("player"),decodeAtlas(chunks),{file:f.id,root:s.root}):mountStandalone($("player"),html,{file:f.id,root:s.root});
       if(key)setReturnKey(key);
       $("preview").scrollIntoView({block:"start"});return;
     }

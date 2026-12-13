@@ -58,7 +58,7 @@ def run(browser, denied=False):
         if req.url.startswith(ORIGIN):
             name = url.path[1:] or "index.html"
             assert not url.query and name in {
-                "index.html", "style.css", "app.mjs", "drive.mjs", "atlas.mjs",
+                "index.html", "style.css", "app.mjs", "drive.mjs", "atlas.mjs", "standalone.mjs",
                 "config.mjs", "index-ui.mjs", "gallery-ui.mjs"
             }
             mime = "application/javascript" if name.endswith(".mjs") else None

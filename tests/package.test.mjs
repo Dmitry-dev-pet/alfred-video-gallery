@@ -9,7 +9,7 @@ test("Pages runtime allowlist covers every local script and module dependency",a
   const visit=async file=>{
     if(seen.has(file))return;seen.add(file);required.add(file);
     const s=await readFile(new URL("../docs/"+file,import.meta.url),"utf8");
-    for(const m of s.matchAll(/(?:from\s+["']|src=["']|href=["'])\.\/([a-zA-Z0-9._-]+\.mjs)["']/g))await visit(m[1]);
+    for(const m of s.matchAll(/(?:from\s+["']|src=["']|href=["']|new URL\(["'])\.\/([a-zA-Z0-9._-]+\.(?:mjs|html))["']/g))await visit(m[1]);
   };
   await visit("index.html");await visit("privacy.html");
   assert.deepEqual([...required].sort(),[...list].sort());
