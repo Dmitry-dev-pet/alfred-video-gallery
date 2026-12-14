@@ -76,8 +76,9 @@ def retry(browser):
 
 def cancel(browser):
     p, requests, _, unexpected, errors = simulate(browser, {SHELL})
+    p.clock.install(time="2025-01-01T10:00:00Z")
     sign_in(p)
-    p.clock.install()
+    p.clock.pause_at("2025-01-01T10:01:00Z")
     p.get_by_role("button", name="Открыть интерактивный документ").click()
     expect(p.locator("iframe.standalone-frame")).to_be_attached()
     logout(p)

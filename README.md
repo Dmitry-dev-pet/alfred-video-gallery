@@ -8,7 +8,7 @@ Optional folder preference remains local to the browser. Ordinary sign-in starts
 
 If a static module fails to load, Gallery tries a second copy from the [same Pages release](PAGES_PUBLICATION.md). Sign-in stays hidden until the app initializes. If loading fails again, retry from the same page. Google settings can stay as they are.
 
-Run `node --test tests/*.test.mjs` with Node 18+ (Node 22 recommended), Git and Bash. See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.
+Run `node --test tests/*.test.mjs` with Node 18+ and Web Crypto enabled, Git and Bash. Node 22 is recommended. On Node 18 use `node --experimental-global-webcrypto --test tests/*.test.mjs`. See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.
 
 ## Sources and provenance
 
