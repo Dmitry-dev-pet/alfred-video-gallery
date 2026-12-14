@@ -7,13 +7,19 @@ export function readStandalone(chunks){
   for(const c of chunks){if(!(c instanceof Uint8Array))throw Error("Некорректный документ.");size+=c.byteLength;if(size>ATLAS_LIMIT)throw Error("Документ слишком большой.");}
   const bytes=new Uint8Array(size);let offset=0;
   for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}
-  const html=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+  const html=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
   return html.startsWith(MARKER)?html:null;
 }
-export function mountStandalone(container,html,bookmark){
+export function releaseVersion(html){
+  if(!html.startsWith(MARKER))return null;
+  return /^<!-- alfred-release:(v(?:0[1-9]|[1-9][0-9]{1,8})) -->\n/.exec(html.slice(MARKER.length,MARKER.length+48))?.[1]??null;
+}
+export function mountStandalone(container,html,bookmark,verify,onExpired){
   const doc=container.ownerDocument,w=doc.defaultView;
   const root=doc.createElement("section"),status=doc.createElement("p"),open=doc.createElement("button");
-  root.className="standalone-view";status.textContent="Автономный HTML содержит собственный код. Открывайте только документы, которые вы создали или которым доверяете. Внешние ссылки внутри просмотра заблокированы; адрес можно скопировать и открыть отдельно.";
+  root.className="standalone-view";
+  status.setAttribute("role","status");
+  status.textContent="Версия "+releaseVersion(html).toUpperCase()+" совпадает с личным архивом. Документ содержит JavaScript. Запускайте его только из доверенного источника.";
   open.type="button";open.textContent="Открыть интерактивный документ";
   root.append(status,open);
   if(bookmark&&/^[A-Za-z0-9_-]{10,150}$/.test(bookmark.file)&&/^[A-Za-z0-9_-]{10,150}$/.test(bookmark.root)){
@@ -25,23 +31,53 @@ export function mountStandalone(container,html,bookmark){
     });
     root.append(copy,fallback);
   }
-  let frame=null,timer=null,receive=null,disposed=false;
-  function detach(){if(receive)w.removeEventListener("message",receive);receive=null;if(timer!==null)w.clearTimeout(timer);timer=null;}
-  open.addEventListener("click",()=>{
-    if(disposed||frame)return;
+  let frame=null,timer=null,receive=null,port=null,disposed=false;
+  function detach(){
+    if(receive)w.removeEventListener("message",receive);
+    receive=null;
+    if(timer!==null)w.clearTimeout(timer);
+    timer=null;
+    port?.close();port=null;
+  }
+  function stop(message){
+    detach();html="";frame?.remove();frame=null;
+    status.textContent=message;
+  }
+  open.addEventListener("click",async event=>{
+    if(!event.isTrusted||disposed||open.disabled||frame||w!==w.top)return;
     open.disabled=true;
+    status.textContent="Повторная проверка доступа и версии…";
+    try{
+      const ok=await verify();
+      if(disposed)return;
+      if(!ok)return stop("Файл или доступ изменились. Откройте документ заново.");
+    }catch(e){
+      if(disposed)return;
+      stop("Не удалось подтвердить доступ и версию. Откройте документ заново.");
+      if(e.status===401)onExpired(e);
+      return;
+    }
+    status.textContent="Открываем документ…";
     frame=doc.createElement("iframe");frame.title="Изолированный HTML";frame.className="standalone-frame";
     frame.setAttribute("sandbox","allow-scripts");frame.referrerPolicy="no-referrer";
     frame.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'");
     receive=event=>{
-      if(disposed||event.source!==frame.contentWindow||event.origin!=="null"||event.data!=="alfred-document-ready/1")return;
-      detach();
-      // One message, only selected document bytes; no tokens, IDs, callbacks, or URLs.
-      frame.contentWindow.postMessage({type:"alfred-document/1",html},"*");
-      html="";status.textContent="Изолированный просмотр. Внешние ссылки открывайте отдельно.";
+      if(disposed||event.source!==frame.contentWindow||event.origin!=="null"||
+         event.data!=="alfred-document-ready/1"||event.ports.length!==1)return;
+      w.removeEventListener("message",receive);receive=null;
+      // The port belongs to the original launcher even if the frame navigates.
+      // No token, ID, URL or privileged callback crosses this boundary.
+      port=event.ports[0];
+      port.onmessage=reply=>{
+        if(disposed||!port||reply.data!=="alfred-document-loaded/1")return;
+        detach();
+        status.textContent="Изолированный просмотр. Ссылки на источники открывайте отдельно.";
+      };
+      port.postMessage({type:"alfred-document/1",html});
+      html="";
     };
     w.addEventListener("message",receive);
-    timer=w.setTimeout(()=>{detach();frame?.remove();frame=null;status.textContent="Не удалось загрузить изолированный просмотр. Закройте документ и откройте его снова.";html="";},10000);
+    timer=w.setTimeout(()=>stop("Не удалось открыть документ. Закройте его и повторите попытку."),10000);
     frame.src=new URL("./document-frame.html",import.meta.url).href;
     root.append(frame);
   });

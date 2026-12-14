@@ -7,10 +7,11 @@
 <body><script>
 "use strict";
 // This fixed shell has no Drive access. Never forward messages from the document.
-if(window.parent!==window){
-  const receive=event=>{
-    if(event.source!==window.parent||event.data?.type!=="alfred-document/1")return;
-    window.removeEventListener("message",receive);
+if(window.parent!==window&&window.parent===window.top&&window.origin==="null"){
+  const {port1,port2}=new MessageChannel();
+  port1.onmessage=event=>{
+    port1.onmessage=null;
+    if(event.data?.type!=="alfred-document/1")return;
     const html=event.data.html;
     if(typeof html!=="string"||html.length>8*1024*1024||
       !html.startsWith("<!doctype html>\n<!-- alfred-document:standalone/1 -->\n")||
@@ -20,10 +21,13 @@ if(window.parent!==window){
     frame.setAttribute("sandbox","allow-scripts");
     frame.referrerPolicy="no-referrer";
     frame.setAttribute("allow","camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'");
+    frame.addEventListener("load",()=>{
+      port1.postMessage("alfred-document-loaded/1");
+      port1.close();
+    },{once:true});
     frame.srcdoc=html;
     document.body.replaceChildren(frame);
   };
-  window.addEventListener("message",receive);
-  window.parent.postMessage("alfred-document-ready/1","*");
+  window.parent.postMessage("alfred-document-ready/1",new URL(location.href).origin,[port2]);
 }
 </script></body></html>

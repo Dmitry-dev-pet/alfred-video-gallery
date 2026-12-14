@@ -42,7 +42,7 @@ export function driveLink(f){
 
 export function client(token,fetcher,signal){
   const base="https://www.googleapis.com/drive/v3/files",folder="application/vnd.google-apps.folder",shortcut="application/vnd.google-apps.shortcut";
-  const fields="id,name,mimeType,size,modifiedTime,sha256Checksum,parents,trashed,driveId,resourceKey,capabilities(canDownload,canListChildren)";
+  const fields="id,name,mimeType,size,modifiedTime,sha256Checksum,parents,trashed,driveId,resourceKey,ownedByMe,shared,capabilities(canDownload,canListChildren)";
   const resourceKeys=new Map();
   function remember(f){
     const id=driveId(f.id);
@@ -129,6 +129,39 @@ export function client(token,fetcher,signal){
     const hash=await globalThis.crypto.subtle.digest("SHA-256",bytes);
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
+  // Only a private release pair may offer an executable preview. The selected
+  // bytes are hashed locally. The numbered copy is queried by exact name only.
+  async function standaloneRelease(f,root,version,chunks,requestSignal=signal){
+    const stem=/^([A-Za-z0-9_-]{1,100})_latest\.html$/.exec(f.name)?.[1];
+    const size=Number(f.size),parent=f.parents?.[0],digest=f.sha256Checksum;
+    const privateItem=item=>item?.ownedByMe===true&&item.shared===false&&item.trashed===false&&!item.driveId;
+    const matches=(item,name)=>privateItem(item)&&item.name===name&&item.mimeType==="text/html"&&
+      item.parents?.length===1&&item.parents[0]===parent&&item.capabilities?.canDownload===true&&
+      Number(item.size)===size&&item.sha256Checksum===digest;
+    if(!stem||!/^v(?:0[1-9]|[1-9][0-9]{1,8})$/.test(version)||!parent||
+       !previewable(f)||!matches(f,f.name)||!/^[a-f0-9]{64}$/.test(digest)||
+       await digestChunks(chunks,size)!==digest)return null;
+    const archive=stem+"_"+version+".html";
+    let archiveId;
+    async function verify(){
+      const path=await pathWithin(f.id,root,requestSignal);
+      const dir=path.at(-2),latest=path.at(-1);
+      if(requestSignal?.aborted||!privateItem(dir)||dir.id!==parent||dir.capabilities?.canListChildren!==true||
+         latest.id!==f.id||!matches(latest,f.name))return false;
+      const result=await (await get("",{
+        q:"'"+driveId(parent)+"' in parents and trashed = false and name = '"+archive+"'",
+        fields:"nextPageToken,incompleteSearch,files("+fields+")",corpora:"user",pageSize:2
+      },requestSignal,[parent])).json();
+      if(requestSignal?.aborted||result.incompleteSearch||result.nextPageToken||
+         !Array.isArray(result.files)||result.files.length!==1)return false;
+      const copy=result.files[0];
+      if(!matches(copy,archive)||!/^[-_A-Za-z0-9]{10,150}$/.test(copy.id)||copy.id===f.id||
+         (archiveId&&archiveId!==copy.id))return false;
+      archiveId=copy.id;
+      return true;
+    }
+    return await verify()?verify:null;
+  }
   async function jsonDocument(id,parent,name,requestSignal=signal){
     if(!["catalog.json","project.json","research.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
     parent=driveId(parent);
@@ -165,5 +198,5 @@ export function client(token,fetcher,signal){
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   }
-  return {metadata,list,pathWithin,media,manifest,text,jsonDocument,catalog,research};
+  return {metadata,list,pathWithin,media,standaloneRelease,manifest,text,jsonDocument,catalog,research};
 }
