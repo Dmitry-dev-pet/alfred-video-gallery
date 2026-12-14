@@ -7,6 +7,10 @@ import {readIndex,readIndexedCover,readIndexedProject,resolveIndexedVariant,chec
 let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,catalogBusy=false,catalogReady=false,catalogRows=[],catalogRoot=null,activeProject=null,selectedVideo=null,selectedVariant=null,archiveLoaded=false,archiveBusy=false,catalogScroll=0,catalogFocus=null;
 const catalogCovers=new Map(),failedPosters=new Set();
 const $=id=>document.getElementById(id);
+// Reaching this point means the entire static import graph linked. Do not
+// install a second set of handlers if a later initialization step fails.
+const startup=$("startup");
+if(startup)startup.dataset.initializing="true";
 const folder="application/vnd.google-apps.folder",scope="https://www.googleapis.com/auth/drive.readonly";
 let atlasCleanup=null,researchOrigin=null;
 let session=null,authEpoch=0,navEpoch=0,previewEpoch=0,lookupEpoch=0,timer=null,previewAbort=null,blobURL=null,trail=[],items=[];
@@ -657,3 +661,5 @@ $("openKnown").addEventListener("click",async()=>{
     const f=path.at(-1);if(f.mimeType===folder)await navigate(path);else await show(f);}
   catch(e){if(current())error(e);}
 });
+if(startup)startup.hidden=true;
+$("setup").hidden=false;

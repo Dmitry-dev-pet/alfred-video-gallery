@@ -1,7 +1,11 @@
 # Static gallery publication
 
-The only published bytes are the eleven explicitly allowlisted runtime files in
-`docs/`. Documentation, tests, Git metadata and project data are not deployed.
+Pages publishes twelve explicitly listed files from `docs/`. The staging step
+checks each regular, nonempty file against the Git blob at the checked-out
+commit and compares each installed copy with its source. The `recovery/`
+directory holds nine byte-identical copies from the same commit, covering
+the application modules, stylesheet and isolated document launcher.
+Documentation, tests, Git metadata and project data are excluded.
 There is no application build, package installation, backend, database, or
 access to Google Drive during publication.
 
@@ -17,7 +21,9 @@ are needed.
 Before merging this workflow, verify the application source has been
 reviewed and integrated, Pages is configured for Actions builds, and the
 deployment environment is appropriately restricted to main. Verify the
-exact workflow run, deployed URL, HTTP response and static file contents.
+exact workflow run, deployed URL and static file contents. Compare the decoded
+response body for each primary and recovery URL against its Git source. An
+empty response can still have HTTP status 200.
 A working static shell does not establish a working Google login.
 
 Do not configure the shared OAuth client or authorize any real account

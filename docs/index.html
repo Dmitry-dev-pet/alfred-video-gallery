@@ -2,13 +2,20 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src 'self' https://accounts.google.com/gsi/; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>Alfred Studio</title><link rel="stylesheet" href="./style.css"><script type="module" src="./app.mjs"></script></head>
+<title>Alfred Studio</title><link id="galleryStyle" rel="stylesheet" href="./style.css">
+<script type="module" src="./app.mjs"></script>
+<script type="module" src="./startup.mjs"></script></head>
 <body><header><div class="brand"><div class="logo" aria-hidden="true">▶</div><div><h1>Alfred Studio</h1><p>Личная галерея</p></div></div><div class="header-actions"><button id="settings" type="button" class="quiet" hidden>Папка</button><button id="logout" type="button" hidden>Выйти</button></div></header>
-<main><section id="setup" class="panel"><h2>Вход в галерею</h2><p>Видео и исследования остаются на вашем Google Drive.</p>
+<main><section id="startup" class="panel" role="status">
+<h2 id="startupTitle">Загружаем галерею…</h2>
+<p id="startupText">Если загрузка остановилась, обновите страницу. Настройки Google менять не нужно.</p>
+<button id="startupRetry" type="button" class="primary" hidden>Повторить загрузку</button>
+<noscript>Для работы галереи необходим JavaScript.</noscript></section>
+<section id="setup" class="panel" hidden><h2>Вход в галерею</h2><p>Видео и исследования остаются на вашем Google Drive.</p>
 <p id="returnNotice" class="notice" hidden>После входа откроется последний атлас, если он доступен в выбранной папке.</p>
 <details id="folderSettings" open><summary>Папка галереи</summary>
 <label>Ссылка на папку с catalog.json<input id="root" autocomplete="off" placeholder="https://drive.google.com/drive/folders/…" spellcheck="false"></label>
-<label id="devConfig">OAuth Client ID (для разработки)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
+<label id="devConfig" hidden>OAuth Client ID (для разработки)<input id="client" autocomplete="off" placeholder="…apps.googleusercontent.com" spellcheck="false"></label>
 <label class="remember"><input id="rememberFolder" type="checkbox"> Запомнить папку на этом устройстве</label>
 <p class="notice">Сохраняются только ID папок в браузере, доступные другим страницам того же origin. Выход удаляет сохранённые ID.</p></details>
 <p class="notice">Google разрешает чтение всех доступных вашему аккаунту файлов Drive. Сайт ограничивает навигацию выбранной папкой. Токен не сохраняется.</p>

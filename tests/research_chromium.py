@@ -37,7 +37,7 @@ def run(browser, width):
             assert "authorization" not in req.headers
         if req.url.startswith(ORIGIN):
             assert not u.query and u.path[1:] in ("", "app.mjs", "style.css", "drive.mjs", "atlas.mjs", "standalone.mjs",
-                                                  "index-ui.mjs", "gallery-ui.mjs", "config.mjs")
+                                                  "index-ui.mjs", "gallery-ui.mjs", "config.mjs", "startup.mjs")
             return route.fulfill(path=DOCS / (u.path[1:] or "index.html"),
                                  content_type="application/javascript" if u.path.endswith(".mjs") else None)
         if req.url == "https://accounts.google.com/gsi/client":

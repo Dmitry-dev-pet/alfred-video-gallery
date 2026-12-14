@@ -6,7 +6,9 @@ For research cards, place one private `research.json` next to `catalog.json` as 
 
 Optional folder preference remains local to the browser. Ordinary sign-in starts at the saved root catalog. A private atlas bookmark selects one file after sign-in and folder verification. Executable previews also check one numbered archive by exact name. It leaves the saved catalog unchanged. Explicit sign-out clears the preference. Google OAuth drive.readonly is account-wide, not a folder permission. Existing OAuth scope, origin and account access are unchanged.
 
-Run `node --test tests/*.test.mjs` (Node 18+ with Web Crypto enabled; Node 22 recommended). See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.
+If a static module fails to load, Gallery tries a second copy from the [same Pages release](PAGES_PUBLICATION.md). Sign-in stays hidden until the app initializes. If loading fails again, retry from the same page. Google settings can stay as they are.
+
+Run `node --test tests/*.test.mjs` with Node 18+ and Web Crypto enabled, Git and Bash. Node 22 is recommended. On Node 18 use `node --experimental-global-webcrypto --test tests/*.test.mjs`. See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.
 
 ## Sources and provenance
 

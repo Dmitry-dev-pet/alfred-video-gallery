@@ -59,7 +59,7 @@ def run(browser, denied=False):
             name = url.path[1:] or "index.html"
             assert not url.query and name in {
                 "index.html", "style.css", "app.mjs", "drive.mjs", "atlas.mjs", "standalone.mjs",
-                "config.mjs", "index-ui.mjs", "gallery-ui.mjs"
+                "config.mjs", "index-ui.mjs", "gallery-ui.mjs", "startup.mjs"
             }
             mime = "application/javascript" if name.endswith(".mjs") else None
             return route.fulfill(path=DOCS / name, content_type=mime)
