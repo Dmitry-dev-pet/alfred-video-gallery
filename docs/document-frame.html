@@ -17,6 +17,19 @@ if(window.parent!==window&&window.parent===window.top&&window.origin==="null"){
       !html.startsWith("<!doctype html>\n<!-- alfred-document:standalone/1 -->\n")||
       new TextEncoder().encode(html).byteLength>8*1024*1024)return;
     const frame=document.createElement("iframe");
+    // Optional read-only image channel. Reply through the opaque child's
+    // one-use port so a later navigation cannot receive the capability.
+    const tiles=event.ports[0];
+    if(tiles){
+      const connect=message=>{
+        if(message.source!==frame.contentWindow||message.origin!=="null"||
+           message.data!=="alfred-tiles-ready/1"||message.ports.length!==1)return;
+        window.removeEventListener("message",connect);
+        message.ports[0].postMessage("alfred-tiles/1",[tiles]);
+        message.ports[0].close();
+      };
+      window.addEventListener("message",connect);
+    }
     frame.title="Автономный документ";
     frame.setAttribute("sandbox","allow-scripts");
     frame.referrerPolicy="no-referrer";

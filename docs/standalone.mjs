@@ -71,6 +71,43 @@ function expandDocument(root,links){
   };
 }
 
+// One capability per verified document, with a fixed set of hash-bound JPEGs.
+// Each request is [increasing serial, tile index]. Only the bytes (or null) return.
+export function serveTiles(port,read,onExpired){
+  let closed=false,last=0,remaining=4096;
+  const pending=new Set();
+  function close(){
+    if(closed)return;
+    closed=true;port.close();
+    for(const task of pending)task.abort();
+    pending.clear();
+  }
+  port.onmessage=async({data})=>{
+    if(closed)return;
+    if(!Array.isArray(data)||data.length!==2||!Number.isSafeInteger(data[0])||!Number.isSafeInteger(data[1])||
+       data[0]<=last||data[1]<0||data[1]>=4096||pending.size>=4||remaining--<=0)return close();
+    const [seq,index]=data;
+    last=seq;
+    const task=new AbortController();
+    pending.add(task);
+    const timer=setTimeout(()=>task.abort(),15000);
+    try{
+      const bytes=await read(index,task.signal);
+      if(!closed&&!task.signal.aborted)port.postMessage([seq,bytes],[bytes]);
+      else if(!closed)port.postMessage([seq,null]);
+    }catch(e){
+      if(closed)return;
+      if(e.status===401){close();onExpired(e);}
+      else port.postMessage([seq,null]);
+    }finally{
+      clearTimeout(timer);
+      pending.delete(task);
+    }
+  };
+  port.onmessageerror=close;
+  return close;
+}
+
 export function mountStandalone(container,html,bookmark,verify,onExpired){
   const doc=container.ownerDocument,w=doc.defaultView;
   const root=doc.createElement("section"),status=doc.createElement("p"),open=doc.createElement("button");
@@ -79,7 +116,7 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
   status.textContent="Версия "+releaseVersion(html).toUpperCase()+" совпадает с личным архивом. Документ содержит JavaScript. Запускайте его только из доверенного источника.";
   open.type="button";open.className="primary";open.textContent="Открыть интерактивный документ";
   root.append(status,open);
-  let links=null,collapse=null;
+  let links=null,collapse=null,closeTiles=null;
   if(bookmark&&/^[A-Za-z0-9_-]{10,150}$/.test(bookmark.file)&&/^[A-Za-z0-9_-]{10,150}$/.test(bookmark.root)){
     const copy=doc.createElement("button"),fallback=doc.createElement("input");
     copy.type="button";copy.textContent="Скопировать постоянную ссылку";fallback.readOnly=true;fallback.hidden=true;
@@ -104,6 +141,7 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
     port?.close();port=null;
   }
   function stop(message){
+    closeTiles?.();
     detach();html="";frame?.remove();frame=null;
     status.textContent=message;
   }
@@ -147,7 +185,13 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
         open.hidden=true;
         collapse=expandDocument(root,links);
       };
-      port.postMessage({type:"alfred-document/1",html});
+      const transfer=[];
+      if(verify.readTile){
+        const channel=new w.MessageChannel();
+        closeTiles=serveTiles(channel.port1,verify.readTile,onExpired);
+        transfer.push(channel.port2);
+      }
+      port.postMessage({type:"alfred-document/1",html},transfer);
       html="";
     };
     w.addEventListener("message",receive);
@@ -163,5 +207,5 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
     },3000);
   });
   container.replaceChildren(root);
-  return ()=>{disposed=true;detach();collapse?.();html="";frame?.remove();frame=null;root.remove();};
+  return ()=>{disposed=true;detach();closeTiles?.();collapse?.();html="";frame?.remove();frame=null;root.remove();};
 }

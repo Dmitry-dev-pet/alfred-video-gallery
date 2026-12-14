@@ -17,7 +17,7 @@ URL.revokeObjectURL(url);
 </script>"""
 
 
-def gallery(browser, width, data=DATA):
+def gallery(browser, width, data=DATA, pack=None):
     ctx = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block")
     index = json.dumps(dict(schema="alfred.research-index/1", atlases=[dict(ENTRY, filename=NAME)])).encode()
     bodies = {INDEX: index, CATALOG: VIDEO, FILE: data}
@@ -60,6 +60,11 @@ def gallery(browser, width, data=DATA):
         q = parse_qs(u.query)
         if item == "files":
             query = q["q"][0]
+            if pack and query == f"'{FOLDER}' in parents and trashed = false and name = 'tiles-{pack['sha']}.bin'":
+                checks.append("pack")
+                return route.fulfill(json={"files": [dict(owner, id="tilepack0001", parents=[FOLDER],
+                    name=f"tiles-{pack['sha']}.bin", mimeType="image/jpeg", sha256Checksum=pack['sha'],
+                    size=str(len(pack["blob"])), capabilities={"canDownload": True})]})
             if query == f"'{FOLDER}' in parents and trashed = false and name = '{COPY}'":
                 checks.append("archive")
                 if mode["state"] == "stall":
@@ -72,6 +77,11 @@ def gallery(browser, width, data=DATA):
                    for k, n in [(INDEX, "research.json"), (CATALOG, "catalog.json")]}[query]
             return route.fulfill(json={"files": [info[key]]})
         if q.get("alt") == ["media"]:
+            if pack and item == "tilepack0001":
+                checks.append(req.headers["range"])
+                if mode["state"] == "expired":
+                    return route.fulfill(status=401)
+                return route.fulfill(body=pack["blob"][5:], status=206, content_type="image/jpeg")
             assert item in bodies
             return route.fulfill(body=bodies[item], content_type=info[item]["mimeType"])
         return route.fulfill(json=info[item])
@@ -193,6 +203,43 @@ def run(browser, width):
     p.context.close()
 
 
+def tiles(browser):
+    a, b = bytes([255, 216, 1, 255, 217]), bytes([255, 216, 2, 255, 217])
+    sha = hashlib.sha256(a + b).hexdigest()
+    index = dict(schema="alfred.tiles/1", edge=1024, packs=[[sha, 10]],
+                 tiles=[[0, i * 5, 5, hashlib.sha256(t).hexdigest()] for i, t in enumerate([a, b])])
+    data = DATA + b'<script type="application/json" id="alfred-tiles">' + json.dumps(index).encode() + b'''</script>
+    <button disabled>Detail</button><output></output><script>
+    const channel=new MessageChannel(),button=document.querySelector("button");
+    let serial=0;
+    channel.port1.onmessage=e=>{
+      if(e.data!=="alfred-tiles/1"||e.ports.length!==1)throw Error();
+      const port=e.ports[0];
+      button.onclick=()=>port.postMessage([++serial,1]);
+      port.onmessage=({data})=>{
+        if(data.length!==2||data[0]!==serial||!(data[1] instanceof ArrayBuffer))throw Error();
+        document.querySelector("output").textContent=new Uint8Array(data[1]).join(",");
+      };
+      button.disabled=false;
+    };
+    parent.postMessage("alfred-tiles-ready/1","*",[channel.port2]);
+    </script>'''
+    p, mode, _, checks, unexpected, errors, _ = gallery(browser, 1200, data, dict(blob=a+b, sha=sha))
+    sign_in(p)
+    doc = open_document(p)
+    button = doc.get_by_role("button", name="Detail")
+    expect(button).to_be_enabled()
+    assert checks == ["archive", "archive"]
+    button.click()
+    expect(doc.locator("output")).to_have_text("255,216,2,255,217")
+    assert checks[-2:] == ["pack", "bytes=5-9"]
+    mode["state"] = "expired"
+    button.click()
+    expect(p.locator("#setup")).to_be_visible()
+    assert len(p.frames) == 1 and not errors and not unexpected
+    p.context.close()
+
+
 def reject(browser):
     p, mode, archive, _, unexpected, errors, stalled = gallery(browser, 1200)
     archive["shared"] = True
@@ -247,5 +294,7 @@ if __name__ == "__main__":
                 print("PASS Chromium", browser.version, width, "opt-in, isolation, fullscreen, direct, card, reload, logout")
             reject(browser)
             print("PASS private archive, access change, token expiry, interrupted check, timeout")
+            tiles(browser)
+            print("PASS private tile channel, lazy range and expiry")
         finally:
             browser.close()
