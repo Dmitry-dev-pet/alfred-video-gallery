@@ -108,7 +108,7 @@ export function serveTiles(port,read,onExpired){
   return close;
 }
 
-export function mountStandalone(container,html,bookmark,verify,onExpired){
+export function mountStandalone(container,html,bookmark,verify,onExpired,approved=false){
   const doc=container.ownerDocument,w=doc.defaultView;
   const root=doc.createElement("section"),status=doc.createElement("p"),open=doc.createElement("button");
   root.className="standalone-view";
@@ -155,8 +155,9 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
     frame.src=src;
     root.append(frame);
   }
-  open.addEventListener("click",async event=>{
-    if(!event.isTrusted||disposed||open.disabled||frame||w!==w.top)return;
+  // Both explicit actions use the same second verification and isolated shell.
+  async function launch(){
+    if(disposed||open.disabled||frame||w!==w.top)return;
     open.disabled=true;
     status.textContent="Повторная проверка доступа и версии…";
     try{
@@ -205,7 +206,9 @@ export function mountStandalone(container,html,bookmark,verify,onExpired){
     retry=w.setTimeout(()=>{
       if(!disposed&&receive&&!port)loadShell(alternate);
     },3000);
-  });
+  }
+  open.addEventListener("click",event=>{if(event.isTrusted)void launch();});
   container.replaceChildren(root);
+  if(approved===true){open.hidden=true;void launch();}
   return ()=>{disposed=true;detach();closeTiles?.();collapse?.();html="";frame?.remove();frame=null;root.remove();};
 }

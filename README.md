@@ -22,6 +22,8 @@ Opening a section lazily reads the verified register. Missing, mismatched or inv
 
 ## Standalone HTML documents
 
-The normal atlas reader treats HTML as data. A [versioned standalone release](docs/GALLERY_SETUP.md#standalone-releases) can instead run its own interface after the owner clicks Open. This requires a private folder, a private latest file and a separate matching private archive owned by the signed-in user. Gallery checks the downloaded bytes against both Drive SHA-256 values and rechecks the release on launch. It never saves approval or starts the document on sign-in or reload.
+The normal atlas reader treats HTML as data. A [versioned standalone release](docs/GALLERY_SETUP.md#standalone-releases) can run its own interface in isolation. For a private bookmark, “Войти через Google и открыть атлас” explicitly requests both sign-in and opening that one atlas across the tab. For other entry points, including a restored research card, choose Open after sign-in. The browser's native fullscreen control remains optional.
+
+The launch requires a private folder, a private latest file and a separate matching private archive owned by the signed-in user. Gallery checks the downloaded bytes against both Drive SHA-256 values and rechecks the release on launch. Approval lasts for one attempt and is never saved.
 
 Only run documents from a trusted source. An archive match establishes consistency between copies under the same account. It cannot authenticate the publisher if both copies have been replaced. The isolated viewer limits browser capabilities and does not provide complete containment of arbitrary hostile code. The gallery never passes OAuth credentials to a document.

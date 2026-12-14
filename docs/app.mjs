@@ -59,6 +59,9 @@ function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.
 // Remove the bookmark from this history entry before the external sign-in
 // library loads. A link selects a single file, never a new library preference.
 let atlasTarget=null;
+// Older cached pages lack the explicit combined action. Keep the two-step
+// preview there. An ordinary login or a restored card never grants a launch.
+const openAtlas=$("openAtlas");
 function returnKey(){
   try{
     const key=window.history?.state?.research;
@@ -73,6 +76,13 @@ function setReturnKey(key){
 }
 function updateAtlasPrompt(){
   $("atlasPrompt").hidden=!atlasTarget;
+  $("login").hidden=!!atlasTarget&&!!openAtlas;
+  if(openAtlas){
+    openAtlas.hidden=!atlasTarget;
+    openAtlas.disabled=!window.google?.accounts?.oauth2;
+    $("setupTitle").textContent=atlasTarget?"Вход в атлас":"Вход в галерею";
+    $("setupIntro").textContent=atlasTarget?"После входа атлас откроется на всю вкладку.":"Видео и исследования остаются на вашем Google Drive.";
+  }
   $("returnNotice").hidden=!!atlasTarget||!returnKey();
   $("folderSettings").hidden=!!atlasTarget&&!!OAUTH_CLIENT_ID;
   if(atlasTarget){$("login").textContent="Открыть атлас через Google";$("switchAccount").hidden=true;}
@@ -95,6 +105,9 @@ $("cancelAtlas").addEventListener("click",()=>reset());
 if(!window.google?.accounts?.oauth2){
   const script=el("script");
   script.src="https://accounts.google.com/gsi/client";
+  script.addEventListener("load",()=>{
+    if(openAtlas&&window.google?.accounts?.oauth2)openAtlas.disabled=$("login").disabled;
+  });
   script.addEventListener("error",()=>status("Не удалось загрузить вход Google."));
   document.head.append(script);
 }
@@ -126,7 +139,9 @@ function reset(message="",discardDraft=false,retryAtlas=false,pageHide=false){
   archiveLoaded=false;archiveBusy=false;trail=[];items=[];$("itemCount").textContent="";$("folderTitle").textContent="";$("filter").value="all";$("sort").value="name";$("items").replaceChildren();$("crumbs").replaceChildren();$("search").value="";$("known").value="";$("client").value="";$("root").value=rootDraft||remembered?.root||"";
   $("library").hidden=true;$("logout").hidden=true;$("settings").hidden=true;$("setup").hidden=false;$("login").disabled=false;$("switchAccount").disabled=false;$("folderSettings").open=!remembered;updateAtlasPrompt();status(message);
 }
-function startLogin(forceAccount=false){
+function startLogin(forceAccount=false,launchTarget=null){
+  const target=atlasTarget;
+  if(session||$("login").disabled||(target&&openAtlas&&target!==launchTarget))return;
   let root,rootInput,id;
   try{rootInput=atlasTarget?.root||$("root").value.trim();root=driveId(rootInput);id=(OAUTH_CLIENT_ID||$("client").value).trim();
     if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(id))throw Error("A configured Google OAuth web Client ID is required.");
@@ -134,22 +149,27 @@ function startLogin(forceAccount=false){
   catch(e){status(e.message);return;}
   const resume=!atlasTarget&&!forceAccount&&canResume();
   if(!atlasTarget)rootDraft=rootInput;
-  const epoch=++authEpoch;$("login").disabled=true;$("switchAccount").disabled=true;$("logout").hidden=false;status("Waiting for Google consent…");
-  const failed=()=>{if(epoch===authEpoch)reset("Sign-in was not completed. Try again.",false,true);};
+  const epoch=++authEpoch;$("login").disabled=true;$("switchAccount").disabled=true;$("logout").hidden=false;
+  if(openAtlas)openAtlas.disabled=true;
+  status(target?"Выберите аккаунт Google с доступом к атласу.":"Waiting for Google consent…");
+  const failed=()=>{
+    if(epoch===authEpoch&&!session)reset(target?"Вход не завершён. Попробуйте ещё раз.":"Sign-in was not completed. Try again.",false,true);
+  };
   try{const oauth=google.accounts.oauth2.initTokenClient({client_id:id,scope,include_granted_scopes:false,error_callback:failed,
     callback:async response=>{
-      if(epoch!==authEpoch)return;
+      if(epoch!==authEpoch||session||target!==atlasTarget)return;
       if(!response?.access_token||response.error||typeof response.scope!=="string"||response.scope.trim()!==scope||!google.accounts.oauth2.hasGrantedAllScopes(response,scope)){failed();return;}
       const seconds=Number(response.expires_in);if(!Number.isFinite(seconds)||seconds<=0){failed();return;}
       const controller=new AbortController(),drive=client(response.access_token,fetch.bind(window),controller.signal);session={controller,drive,root};
       timer=setTimeout(()=>reset("Session expired. Sign in again."),Math.min(seconds*1000,2147483647));
-      if(atlasTarget){
+      if(target){
         try{
-          const f=await linkedAtlas(drive,atlasTarget,controller.signal);
-          if(epoch!==authEpoch)return;
+          status("Проверяем доступ к атласу…");
+          const f=await linkedAtlas(drive,target,controller.signal);
+          if(epoch!==authEpoch||target!==atlasTarget)return;
           atlasTarget=null;session.direct=true;
           $("setup").hidden=true;$("client").value="";$("root").value="";
-          status("");await show(f);
+          status("");await show(f,false,null,launchTarget);
         }catch{
           if(epoch===authEpoch)reset("Атлас недоступен. Проверьте ссылку и аккаунт Google.",false,true);
         }
@@ -163,6 +183,11 @@ function startLogin(forceAccount=false){
     oauth.requestAccessToken({prompt:resume?"":"select_account"});}
   catch{failed();}
 }
+openAtlas?.addEventListener("click",event=>{
+  if(!event.isTrusted||window!==window.top||!atlasTarget||openAtlas.disabled||
+     openAtlas.hidden||$("atlasPrompt").hidden||$("setup").hidden||window.location.hash)return;
+  startLogin(false,atlasTarget);
+});
 $("login").addEventListener("click",()=>startLogin());
 $("switchAccount").addEventListener("click",()=>startLogin(true));
 $("logout").addEventListener("click",()=>{
@@ -577,7 +602,7 @@ async function navigate(path){
   }catch(e){if(session===s&&epoch===navEpoch){archiveLoaded=false;error(e);}}
   finally{if(session===s&&epoch===navEpoch)archiveBusy=false;}
 }
-async function show(f,play=false,research=null){
+async function show(f,play=false,research=null,launchTarget=null){
   if(!session)return;const s=session;closePreview();previewMode=activeProject?(play?"master":"material"):null;const epoch=previewEpoch;
   const controller=new AbortController();previewAbort=controller;
   const current=()=>session===s&&epoch===previewEpoch&&!controller.signal.aborted;
@@ -628,7 +653,8 @@ async function show(f,play=false,research=null){
           $("player").replaceChildren(el("p","Запуск заблокирован. Нужна личная сборка с совпадающей архивной версией в закрытой папке владельца."));
           return;
         }
-        atlasCleanup=mountStandalone($("player"),html,bookmark,verify,error);
+        const approved=s.direct&&launchTarget?.file===f.id&&launchTarget.root===s.root;
+        atlasCleanup=mountStandalone($("player"),html,bookmark,verify,error,approved);
       }
       if(key)setReturnKey(key);
       $("preview").scrollIntoView({block:"start"});return;

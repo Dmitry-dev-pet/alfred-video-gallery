@@ -35,7 +35,7 @@ def recover(browser, empty, launcher, direct=True):
     sign_in(p, direct=direct)
     expect(p.locator("#startup")).to_be_hidden()
     assert p.locator("#devConfig").evaluate("el=>el.hidden")
-    doc = open_document(p, launcher)
+    doc = open_document(p, launcher, direct=direct)
     expect(doc.locator("h1")).to_have_text("Embedded module")
     assert checks == ["archive", "archive"] and requests.count(GOOGLE) == 1
     assert requests.count(ORIGIN + "recovery/app.mjs") == int(bool(empty & MODULES))
@@ -67,9 +67,9 @@ def retry(browser):
     p.wait_for_load_state("networkidle")
     assert p.evaluate("window.fragmentAtSignIn") == ""
     assert p.url == ORIGIN and requests.count(GOOGLE) == 1
-    p.click("#login")
-    expect(p.locator(".standalone-view")).to_be_visible()
-    assert checks == ["archive"] and len(p.frames) == 1 and not errors and not unexpected
+    p.click("#openAtlas")
+    open_document(p, direct=True)
+    assert checks == ["archive", "archive"] and not errors and not unexpected
     logout(p)
     p.context.close()
 
@@ -79,12 +79,28 @@ def cancel(browser):
     p.clock.install(time="2025-01-01T10:00:00Z")
     sign_in(p)
     p.clock.pause_at("2025-01-01T10:01:00Z")
-    p.get_by_role("button", name="Открыть интерактивный документ").click()
     expect(p.locator("iframe.standalone-frame")).to_be_attached()
     logout(p)
     p.clock.fast_forward(11000)
     assert ORIGIN + "recovery/" + SHELL not in requests
     assert len(p.frames) == 1 and not errors and not unexpected
+    p.context.close()
+
+
+def cached_page(browser):
+    p, requests, checks, unexpected, errors = simulate(browser, set())
+    # A cached page may still offer only the old generic sign-in button.
+    page = (DOCS / "index.html").read_text()
+    legacy = "\n".join(line for line in page.splitlines() if 'id="openAtlas"' not in line)
+    assert legacy != page
+    p.route(ORIGIN, lambda r: r.fulfill(body=legacy, content_type="text/html"))
+    p.goto(URL, wait_until="networkidle")
+    p.click("#login")
+    expect(p.get_by_role("button", name="Открыть интерактивный документ")).to_be_visible()
+    assert checks == ["archive"] and len(p.frames) == 1 and ORIGIN + SHELL not in requests
+    open_document(p)
+    assert checks == ["archive", "archive"] and not errors and not unexpected
+    logout(p)
     p.context.close()
 
 
@@ -100,6 +116,7 @@ if __name__ == "__main__":
             print("PASS Chromium", browser.version, "empty modules, direct link, card, both launcher paths")
             retry(browser)
             cancel(browser)
-            print("PASS failed startup, bookmark retry, cancellation on sign-out")
+            cached_page(browser)
+            print("PASS failed startup, bookmark retry, cancellation on sign-out, cached page opt-in")
         finally:
             browser.close()
