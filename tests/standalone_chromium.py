@@ -41,12 +41,13 @@ def gallery(browser, width, data=DATA):
         if req.url.startswith(ORIGIN):
             assert not u.query and u.path[1:] in ("", "app.mjs", "style.css", "drive.mjs", "atlas.mjs",
                                                   "standalone.mjs", "document-frame.html", "index-ui.mjs",
-                                                  "gallery-ui.mjs", "config.mjs")
-            if u.path == "/document-frame.html":
+                                                  "gallery-ui.mjs", "config.mjs", "startup.mjs",
+                                                  "recovery/document-frame.html")
+            if u.path in ("/document-frame.html", "/recovery/document-frame.html"):
                 assert "referer" not in req.headers
                 if mode["state"] == "timeout":
                     return route.fulfill(body="<!doctype html>", content_type="text/html")
-            return route.fulfill(path=DOCS / (u.path[1:] or "index.html"),
+            return route.fulfill(path=DOCS / (u.path[1:].removeprefix("recovery/") or "index.html"),
                                  content_type="application/javascript" if u.path.endswith(".mjs") else None)
         if req.url == "https://accounts.google.com/gsi/client":
             return route.fulfill(body=GIS, content_type="application/javascript")
@@ -95,7 +96,7 @@ def sign_in(p, direct=True):
         p.locator(".research-card").click()
 
 
-def open_document(p):
+def open_document(p, launcher="document-frame.html"):
     button = p.get_by_role("button", name="Открыть интерактивный документ")
     expect(button).to_be_enabled()
     assert p.locator("#player iframe, #player script").count() == 0
@@ -108,7 +109,7 @@ def open_document(p):
         expect(frame).to_have_attribute("sandbox", "allow-scripts")
         expect(frame).to_have_attribute("referrerpolicy", "no-referrer")
     assert len(p.frames) == 3
-    assert p.frames[1].url == ORIGIN + "document-frame.html" and p.frames[2].url == "about:srcdoc"
+    assert p.frames[1].url == ORIGIN + launcher and p.frames[2].url == "about:srcdoc"
     for frame in p.frames[1:]:
         assert frame.evaluate("""() => {
           const denied=fn=>{try{fn();return false}catch(e){return e.name==='SecurityError'}};
@@ -122,7 +123,27 @@ def logout(p):
     p.click("#logout")
     assert len(p.frames) == 1
     assert not p.locator("#player *, #openDrive[href], .research-card").count()
-    assert p.evaluate("!history.state && !localStorage.length && !sessionStorage.length")
+    assert p.evaluate("!history.state && !localStorage.length && !sessionStorage.length && !document.fullscreenElement")
+    assert p.locator("header #logout").count() == 1 and not p.locator("[inert]").count()
+
+
+def check_viewport(p):
+    assert p.locator("iframe.standalone-frame").evaluate("""f=>{
+      const box=f.getBoundingClientRect();
+      const controls=[...document.querySelectorAll('.document-tools button')];
+      return box.left===0 && box.top<=55 && box.right===innerWidth && box.bottom===innerHeight &&
+        controls.every(b=>{const r=b.getBoundingClientRect();
+          return r.bottom<=box.top && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b});
+    }""")
+    assert p.frames[-1].evaluate("!document.fullscreenEnabled")
+    assert p.evaluate("document.fullscreenElement === null")
+    toggle = p.get_by_role("button", name="На весь экран")
+    toggle.evaluate("el=>el.click()")
+    assert p.evaluate("document.fullscreenElement === null")
+    toggle.click()
+    expect(p.locator(".standalone-view:fullscreen")).to_have_count(1)
+    p.get_by_role("button", name="В окно").click()
+    expect(p.locator(".standalone-view:fullscreen")).to_have_count(0)
 
 
 def run(browser, width):
@@ -137,6 +158,8 @@ def run(browser, width):
     }""")
     sign_in(p, direct=False)
     doc = open_document(p)
+    expect(doc.locator("h1")).to_have_text("Embedded module")
+    check_viewport(p)
     expect(doc.locator("h1")).to_have_text("Embedded module")
     assert p.evaluate("sent") == [{"type": "alfred-document/1", "html": DATA.decode()}]
     assert len(checks) == 2
@@ -156,7 +179,10 @@ def run(browser, width):
     expect(p.locator(".standalone-view")).to_be_visible()
     assert len(p.frames) == 1
     open_document(p)
+    p.get_by_role("button", name="На весь экран").click()
+    expect(p.locator(".standalone-view:fullscreen")).to_have_count(1)
     p.click("#closePreview")
+    expect(p.locator(".standalone-view:fullscreen")).to_have_count(0)
     expect(p.locator(".research-card")).to_be_visible()
     assert len(p.frames) == 1 and p.evaluate("!history.state")
     logout(p)
@@ -218,7 +244,7 @@ if __name__ == "__main__":
         try:
             for width in (1440, 390):
                 run(browser, width)
-                print("PASS Chromium", browser.version, width, "opt-in, isolation, direct, card, reload, logout")
+                print("PASS Chromium", browser.version, width, "opt-in, isolation, fullscreen, direct, card, reload, logout")
             reject(browser)
             print("PASS private archive, access change, token expiry, interrupted check, timeout")
         finally:
