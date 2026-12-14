@@ -40,6 +40,36 @@ export function driveLink(f){
   return /^[A-Za-z0-9_-]{1,256}$/.test(f.resourceKey||"")?url+"?resourcekey="+encodeURIComponent(f.resourceKey):url;
 }
 
+// Parse only a bounded, inert index inside the already hash-verified document.
+// The sandbox selects a row number. It cannot supply a path, ID, URL or byte range.
+function tileIndex(chunks){
+  const marker='<script type="application/json" id="alfred-tiles">';
+  const decoder=new TextDecoder();
+  const html=chunks.map(c=>decoder.decode(c,{stream:true})).join("")+decoder.decode(),start=html.indexOf(marker);
+  if(start<0||start!==html.lastIndexOf(marker))return null;
+  const first=start+marker.length,end=html.indexOf("</script>",first);
+  if(end<first||end-first>512*1024)return null;
+  let index;
+  try{index=JSON.parse(html.slice(first,end));}catch{return null;}
+  const {packs,tiles}=index??{};
+  const hash=s=>typeof s==="string"&&/^[a-f0-9]{64}$/.test(s);
+  const positive=(n,max)=>Number.isSafeInteger(n)&&n>0&&n<=max;
+  if(index?.schema!=="alfred.tiles/1"||index.edge!==1024||
+     !Array.isArray(packs)||!positive(packs.length,64)||
+     !Array.isArray(tiles)||!positive(tiles.length,4096))return null;
+  if(!packs.every(p=>Array.isArray(p)&&p.length===2&&hash(p[0])&&positive(p[1],8*1024*1024))||
+     new Set(packs.map(p=>p[0])).size!==packs.length)return null;
+  let pack=0,offset=0;
+  for(const entry of tiles){
+    if(!Array.isArray(entry)||entry.length!==4||!packs[pack]||entry[0]!==pack||entry[1]!==offset||
+       !positive(entry[2],2*1024*1024)||!hash(entry[3]))return null;
+    offset+=entry[2];
+    if(offset>packs[pack][1])return null;
+    if(offset===packs[pack][1]){pack++;offset=0;}
+  }
+  return pack===packs.length?{packs,tiles}:null;
+}
+
 export function client(token,fetcher,signal){
   const base="https://www.googleapis.com/drive/v3/files",folder="application/vnd.google-apps.folder",shortcut="application/vnd.google-apps.shortcut";
   const fields="id,name,mimeType,size,modifiedTime,sha256Checksum,parents,trashed,driveId,resourceKey,ownedByMe,shared,capabilities(canDownload,canListChildren)";
@@ -53,9 +83,10 @@ export function client(token,fetcher,signal){
     const key=resourceKeys.get(id);
     return key?{...f,resourceKey:key}:f;
   }
-  async function get(path,params,requestSignal=signal,referenced=[]){
+  async function get(path,params,requestSignal=signal,referenced=[],range=null){
     const query=Object.entries(params).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&");
     const headers={Authorization:"Bearer "+token};
+    if(range)headers.Range=range;
     const pairs=[...new Set(referenced)].filter(id=>resourceKeys.has(id)).map(id=>id+"/"+resourceKeys.get(id));
     if(pairs.length)headers["X-Goog-Drive-Resource-Keys"]=pairs.join(",");
     const r=await fetcher(base+path+"?"+query,{method:"GET",headers,credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:requestSignal});
@@ -160,7 +191,60 @@ export function client(token,fetcher,signal){
       archiveId=copy.id;
       return true;
     }
-    return await verify()?verify:null;
+    if(!await verify())return null;
+    const index=tileIndex(chunks);
+    if(index)verify.readTile=tileReader(index,parent,root,privateItem);
+    return verify;
+  }
+  function tileReader({packs,tiles},parent,root,privateItem){
+    const known=new Map();
+    async function lookup(sha,size,abort){
+      const name="tiles-"+sha+".bin";
+      const dir=(await pathWithin(parent,root,abort)).at(-1);
+      if(!privateItem(dir)||dir.mimeType!==folder||dir.capabilities?.canListChildren!==true)throw Error("Folder changed.");
+      const result=await (await get("",{
+        q:"'"+driveId(parent)+"' in parents and trashed = false and name = '"+name+"'",
+        fields:"nextPageToken,incompleteSearch,files("+fields+")",corpora:"user",pageSize:2
+      },abort,[parent])).json();
+      const f=result.files?.[0];
+      if(result.nextPageToken||result.incompleteSearch||!Array.isArray(result.files)||result.files.length!==1||
+         !privateItem(f)||f.name!==name||!["application/octet-stream","image/jpeg"].includes(f.mimeType)||f.sha256Checksum!==sha||
+         Number(f.size)!==size||f.parents?.length!==1||f.parents[0]!==parent||f.capabilities?.canDownload!==true||
+         !/^[-_A-Za-z0-9]{10,150}$/.test(f.id))throw Error("Invalid tile pack.");
+      return remember(f).id;
+    }
+    return async (number,abort)=>{
+      if(abort.aborted||!Number.isSafeInteger(number)||!tiles[number])throw Error("Invalid tile.");
+      const [pack,start,length,expected]=tiles[number],[sha,size]=packs[pack];
+      // Only coalesce concurrent checks. A subsequent pan rechecks access.
+      if(!known.has(pack))known.set(pack,lookup(sha,size,abort));
+      const entry=known.get(pack);
+      let id;
+      try{id=await entry;}finally{if(known.get(pack)===entry)known.delete(pack);}
+      if(abort.aborted)throw Error("Closed.");
+      const end=start+length-1;
+      const response=await get("/"+id,{alt:"media",supportsAllDrives:"true"},abort,[id],"bytes="+start+"-"+end);
+      const reader=response.body?.getReader();
+      if(!reader)throw Error("No tile stream.");
+      try{
+        // Content-Range can be hidden by CORS. Always require 206, the exact
+        // length and the independently pinned tile digest, even in that case.
+        const range=response.headers.get("content-range"),n=response.headers.get("content-length");
+        if(response.status!==206||(range!==null&&range!=="bytes "+start+"-"+end+"/"+size)||
+           (n!==null&&Number(n)!==length))throw Error("Unexpected tile range.");
+        const data=new Uint8Array(length);
+        let pos=0;
+        for(;;){
+          const {value,done}=await reader.read();
+          if(done)break;
+          if(abort.aborted||pos+value.length>length)throw Error("Oversized tile.");
+          data.set(value,pos);pos+=value.length;
+        }
+        if(pos!==length||data[0]!==255||data[1]!==216||data[length-2]!==255||data[length-1]!==217||
+           await digestChunks([data],length)!==expected)throw Error("Tile mismatch.");
+        return data.buffer;
+      }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
+    };
   }
   async function jsonDocument(id,parent,name,requestSignal=signal){
     if(!["catalog.json","project.json","research.json"].includes(name)&&!/^[A-Za-z0-9_-]{1,100}_source_catalog_v1\.json$/.test(name))throw Error("Unsupported JSON document.");
