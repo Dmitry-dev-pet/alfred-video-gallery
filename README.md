@@ -8,7 +8,7 @@ Optional folder preference remains local to the browser. Ordinary sign-in starts
 
 If a static module fails to load, Gallery tries a second copy from the [same Pages release](PAGES_PUBLICATION.md). Sign-in stays hidden until the app initializes. If loading fails again, retry from the same page. Google settings can stay as they are.
 
-Run `node --test tests/*.test.mjs` with Node 18+ and Web Crypto enabled, Git and Bash. Node 22 is recommended. On Node 18 use `node --experimental-global-webcrypto --test tests/*.test.mjs`. See docs/GALLERY_SETUP.md for release requirements. The prior discovery modules remain offline compatibility code and are not shipped in the Pages runtime.
+Run `node --test tests/*.test.mjs` with Node 18+ and Web Crypto enabled, Git and Bash. Node 22 is recommended. On Node 18 use `node --experimental-global-webcrypto --test tests/*.test.mjs`. See docs/GALLERY_SETUP.md for release requirements. The production board reuses the bounded discovery modules only after an explicit archive-audit action; ordinary sign-in remains catalog-only.
 
 ## Sources and provenance
 
@@ -27,3 +27,7 @@ The normal atlas reader treats HTML as data. A [versioned standalone release](do
 The launch requires a private folder, a private latest file and a separate matching private archive owned by the signed-in user. Gallery checks the downloaded bytes against both Drive SHA-256 values and rechecks the release on launch. Approval lasts for one attempt and is never saved.
 
 Only run documents from a trusted source. An archive match establishes consistency between copies under the same account. It cannot authenticate the publisher if both copies have been replaced. The isolated viewer limits browser capabilities and does not provide complete containment of arbitrary hostile code. The gallery never passes OAuth credentials to a document.
+
+## Production board (read-only archive audit)
+
+In the library, expand “Производственная доска” and choose “Сверить архив”. This explicitly reads metadata inside the selected archive, using the existing bounded project discovery and folder ancestry checks. Indexed current versions remain separate from more recently modified candidates; filename language/version tokens are only hints. Projects with no exports, unindexed folders and loose video files are distinguished. Direct category item counts are evidence of materials, not completion. An incomplete listing, limit, missing manifest or unavailable folder never grants editorial approval or publication clearance. No media playback, Drive updates, additional catalog, background polling, analytics or publication action. Independent browser and authenticated acceptance are required before release.
