@@ -9,6 +9,14 @@ header p,footer,.muted{color:var(--muted);margin:0}header p{font-size:13px;margi
 .eyebrow{color:var(--accent);font-weight:650;font-size:11px;letter-spacing:.13em;margin-bottom:8px}
 .panel{max-width:680px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:clamp(18px,3vw,32px);margin:20px 0}
 #setup{margin:clamp(16px,6vh,64px) auto 20px}#setup h2{max-width:520px}
+#atlasPrompt{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
+#openAtlas{min-height:48px;text-wrap:balance}
+#cancelAtlas{justify-self:center;background:transparent;border-color:transparent;color:var(--muted)}
+#cancelAtlas:hover{color:var(--text);text-decoration:underline}
+@media(max-height:500px){
+  #setup:has(#atlasPrompt:not([hidden])){margin-top:0;padding:14px 20px}
+  #atlasPrompt{margin-top:8px;gap:4px}
+}
 .notice{font-size:13px;color:var(--muted)}label{display:block;margin:16px 0}
 input,button,select{font:inherit;border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--text);background:var(--surface);min-height:42px}
 input{display:block;width:100%;margin-top:5px;min-width:0}button,select,summary{cursor:pointer}button:disabled{opacity:.5;cursor:default}
@@ -159,9 +167,9 @@ header{padding-top:16px;padding-bottom:16px}.logo{background:#242427;border-radi
 #startupText{color:var(--muted)}
 .standalone-view:not(.document-open){max-width:620px;margin:12px auto}
 .standalone-view:not(.document-open)>p{margin:0 0 6px}
-.standalone-view>.primary{background:#eee9db;color:#201f1d;border-color:#eee9db;font-weight:650}
-.standalone-view>.primary:enabled:hover{background:#fffaf0}
-.standalone-view>.primary:disabled{opacity:.6}
+.standalone-view>.primary,#openAtlas{background:#eee9db;color:#201f1d;border-color:#eee9db;font-weight:650}
+.standalone-view>.primary:enabled:hover,#openAtlas:enabled:hover{background:#fffaf0}
+.standalone-view>.primary:disabled,#openAtlas:disabled{opacity:.6}
 .standalone-view:not(.document-open):has(iframe){max-width:none}
 
 /* Preserve the Gallery controls above a single, full-window document. */

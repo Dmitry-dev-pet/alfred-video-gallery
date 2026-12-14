@@ -163,7 +163,7 @@ def run(browser, width):
     expect(card).to_be_visible()
     p.goto(URL)
     expect(p.locator("#atlasPrompt")).to_be_visible()
-    p.click("#login")
+    p.click("#openAtlas")
     expect(p.locator(".atlas-view")).to_be_visible()
     p.reload(wait_until="networkidle")
     p.click("#login")

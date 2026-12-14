@@ -30,7 +30,7 @@ def gallery(browser, width, data=DATA, pack=None):
                          sha256Checksum=hashlib.sha256(bodies[key]).hexdigest(), capabilities={"canDownload": True})
     archive = dict(info[FILE], id="archive00001", name=COPY)
     checks, unexpected, errors, stalled = [], [], [], []
-    mode = {"state": "ok"}
+    mode = {"state": "ok", "second": None}
 
     def serve(route):
         req = route.request
@@ -67,6 +67,10 @@ def gallery(browser, width, data=DATA, pack=None):
                     size=str(len(pack["blob"])), capabilities={"canDownload": True})]})
             if query == f"'{FOLDER}' in parents and trashed = false and name = '{COPY}'":
                 checks.append("archive")
+                if mode["second"] and checks.count("archive") == 2:
+                    mode["state"] = mode["second"]
+                if mode["state"] == "replaced":
+                    return route.fulfill(json={"files": [dict(archive, id="archive00002")]})
                 if mode["state"] == "stall":
                     stalled.append(route)
                     return
@@ -99,21 +103,26 @@ def sign_in(p, direct=True):
     p.goto(URL if direct else ORIGIN, wait_until="networkidle")
     assert p.url == ORIGIN and p.evaluate("fragmentAtSignIn") == ""
     if not direct:
-        p.fill("#root", ROOT)
-        p.check("#rememberFolder")
-    p.click("#login")
+        if p.is_visible("#root"):
+            p.fill("#root", ROOT)
+            p.check("#rememberFolder")
+        else:
+            expect(p.locator("#root")).to_have_value(ROOT)
+    p.click("#openAtlas" if direct else "#login")
     if not direct:
         p.locator(".research-card").click()
 
 
-def open_document(p, launcher="document-frame.html"):
+def open_document(p, launcher="document-frame.html", *, direct=False):
     button = p.get_by_role("button", name="Открыть интерактивный документ")
-    expect(button).to_be_enabled()
-    assert p.locator("#player iframe, #player script").count() == 0
-    button.evaluate("button=>button.click()")
-    assert button.is_enabled()
-    button.click()
+    if not direct:
+        expect(button).to_be_enabled()
+        assert p.locator("#player iframe, #player script").count() == 0
+        button.evaluate("button=>button.click()")
+        assert button.is_enabled()
+        button.click()
     expect(p.locator("#player [role=status]")).to_contain_text("Изолированный просмотр")
+    expect(button).to_have_count(0)
     shell = p.frame_locator("iframe.standalone-frame")
     for frame in [p.locator("iframe.standalone-frame"), shell.locator("iframe")]:
         expect(frame).to_have_attribute("sandbox", "allow-scripts")
@@ -197,7 +206,9 @@ def run(browser, width):
     assert len(p.frames) == 1 and p.evaluate("!history.state")
     logout(p)
     sign_in(p)
-    open_document(p)
+    doc = open_document(p, direct=True)
+    expect(doc.locator("h1")).to_have_text("Embedded module")
+    check_viewport(p)
     logout(p)
     assert not errors and not unexpected, (errors, unexpected)
     p.context.close()
@@ -226,7 +237,7 @@ def tiles(browser):
     </script>'''
     p, mode, _, checks, unexpected, errors, _ = gallery(browser, 1200, data, dict(blob=a+b, sha=sha))
     sign_in(p)
-    doc = open_document(p)
+    doc = open_document(p, direct=True)
     button = doc.get_by_role("button", name="Detail")
     expect(button).to_be_enabled()
     assert checks == ["archive", "archive"]
@@ -250,7 +261,7 @@ def reject(browser):
     archive["shared"] = False
     for case in ("changed", "expired", "stall", "timeout"):
         mode["state"] = "ok"
-        sign_in(p)
+        sign_in(p, direct=False)
         launch = p.locator(".standalone-view button").first
         expect(launch).to_be_enabled()
         mode["state"] = case
@@ -285,6 +296,71 @@ def reject(browser):
     p.context.close()
 
 
+def bookmark(browser):
+    p, mode, _, checks, unexpected, errors, stalled = gallery(browser, 390)
+    # Hold the Google response to exercise cancellation and duplicate callbacks.
+    p.route("https://accounts.google.com/gsi/client", lambda r: r.fulfill(
+        body=GIS.replace("opts.callback(", "window.finishLogin=()=>opts.callback("),
+        content_type="application/javascript"))
+    p.goto(URL, wait_until="networkidle")
+    launch = p.get_by_role("button", name="Войти через Google и открыть атлас", exact=True)
+    expect(launch).to_be_visible()
+    expect(p.locator("#setupTitle")).to_have_text("Вход в атлас")
+    expect(p.locator("#atlasPrompt")).to_contain_text("JavaScript")
+    expect(p.locator("#login")).to_be_hidden()
+    p.evaluate("document.getElementById('login').click()")
+    launch.evaluate("b=>b.click()")
+    assert p.evaluate("!window.finishLogin") and not checks
+    launch.click()
+    expect(launch).to_be_disabled()
+    p.click("#cancelAtlas")
+    p.evaluate("finishLogin()")
+    expect(p.locator("#login")).to_be_visible()
+    expect(p.locator("#setupTitle")).to_have_text("Вход в галерею")
+    assert not checks and len(p.frames) == 1
+    sign_in(p)
+    p.evaluate("() => {window.oldLogin=finishLogin}")
+    assert not checks and launch.is_disabled()
+    p.evaluate("location.hash='#atlas=otherFile0001&root=folder000001'")
+    expect(launch).to_be_enabled()
+    p.evaluate("oldLogin()")
+    assert not checks and len(p.frames) == 1
+    sign_in(p)
+    p.evaluate("finishLogin();finishLogin()")
+    open_document(p, direct=True)
+    assert checks == ["archive", "archive"]
+    assert p.evaluate("!localStorage.length && !sessionStorage.length && !location.hash")
+    p.click("#closePreview")
+    expect(p.locator("#setup")).to_be_visible()
+    p.evaluate("finishLogin()")
+    assert not p.locator("#player *").count() and not p.evaluate("history.state")
+    for failure in ("replaced", "expired", "stall"):
+        checks.clear()
+        mode.update(state="ok", second=failure)
+        sign_in(p)
+        p.evaluate("() => {void finishLogin()}")
+        if failure == "replaced":
+            expect(p.locator("#player")).to_contain_text("изменились")
+        elif failure == "expired":
+            expect(p.locator("#status")).to_contain_text("expired")
+        else:
+            expect(p.locator("#player")).to_contain_text("Повторная проверка")
+            for _ in range(100):
+                if stalled:
+                    break
+                p.wait_for_timeout(20)
+            assert stalled
+        assert checks == ["archive", "archive"] and len(p.frames) == 1
+        if failure != "expired":
+            logout(p)
+        if stalled:
+            stalled.pop().abort()
+            p.wait_for_load_state("networkidle")
+            assert len(p.frames) == 1 and not p.locator("#player *").count()
+    assert not errors and not unexpected, (errors, unexpected)
+    p.context.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -294,6 +370,8 @@ if __name__ == "__main__":
                 print("PASS Chromium", browser.version, width, "opt-in, isolation, fullscreen, direct, card, reload, logout")
             reject(browser)
             print("PASS private archive, access change, token expiry, interrupted check, timeout")
+            bookmark(browser)
+            print("PASS explicit bookmark login, cancellation, stale response, second verification and sign-out")
             tiles(browser)
             print("PASS private tile channel, lazy range and expiry")
         finally:

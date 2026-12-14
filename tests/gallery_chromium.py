@@ -92,7 +92,7 @@ def run(browser, denied=False):
     assert page.url == ORIGIN and page.evaluate("fragmentAtSignIn") == "" and not calls
     if page.locator("#client").is_visible():
         page.fill("#client", "example.apps.googleusercontent.com")
-    page.click("#login")
+    page.click("#openAtlas")
     if denied:
         expect(page.locator("#status")).to_contain_text("недоступен")
         assert calls == [FILE] and page.locator("#preview").is_hidden()
