@@ -186,3 +186,7 @@ body:has(.document-open){overflow:hidden}
   .document-tools strong{display:none}
   .document-tools button{min-height:44px;font-size:12px;padding:5px 6px}
 }
+@media(max-width:360px){
+  .document-tools{gap:2px;padding-inline:4px}
+  .document-tools button{padding-inline:3px}
+}

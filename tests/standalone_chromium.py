@@ -242,7 +242,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            for width in (1440, 390):
+            for width in (1440, 390, 320):
                 run(browser, width)
                 print("PASS Chromium", browser.version, width, "opt-in, isolation, fullscreen, direct, card, reload, logout")
             reject(browser)
