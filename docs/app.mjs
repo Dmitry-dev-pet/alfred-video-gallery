@@ -3,6 +3,9 @@ import {readStandalone,releaseVersion,mountStandalone} from "./standalone.mjs";
 import {driveId,kind,previewable,textPreviewable,driveLink,client} from "./drive.mjs";
 import {OAUTH_CLIENT_ID} from "./config.mjs";
 import {category,selectItems,thumbnailBatch,thumbnailLimit} from "./gallery-ui.mjs";
+import {catalogCandidates,readCatalogPage} from "./catalog-ui.mjs";
+import {scanProduction,productionHint,productionStage} from "./production-ui.mjs";
+let productionAbort=null,productionResult=null;
 import {readIndex,readIndexedCover,readIndexedProject,resolveIndexedVariant,checkedReference,indexedMaterial,defaultLanguage,durationLabel,readSourceRecovery,resolveRecoveryAsset,parseResearch,researchKey} from "./index-ui.mjs";
 let projectAbort=null,materialAbort=null,selectionAbort=null,catalogAbort=null,catalogBusy=false,catalogReady=false,catalogRows=[],catalogRoot=null,activeProject=null,selectedVideo=null,selectedVariant=null,archiveLoaded=false,archiveBusy=false,catalogScroll=0,catalogFocus=null;
 const catalogCovers=new Map(),failedPosters=new Set();
@@ -262,6 +265,8 @@ async function loadCovers(){
   }finally{if(current()){coverAbort=null;render();}}
 }
 function clearCatalog(){
+  productionAbort?.abort();productionAbort=null;productionResult=null;
+  $("productionRefresh").disabled=true;$("productionSearch").value="";$("productionFilter").value="all";$("productionNotice").textContent="";$("productionRows").replaceChildren();
   catalogAbort?.abort();catalogAbort=null;catalogBusy=false;catalogReady=false;catalogRows=[];catalogRoot=null;catalogFocus=null;catalogScroll=0;failedPosters.clear();
   for(const url of catalogCovers.values())URL.revokeObjectURL(url);catalogCovers.clear();
   $("catalogView").hidden=true;$("catalogCards").replaceChildren();$("catalogNotice").textContent="";$("catalogCount").textContent="";
@@ -331,7 +336,7 @@ async function loadCatalog(){
   $("catalogNotice").textContent="Загрузка каталога…";
   try{
     const rows=await readIndex(s.drive,root.id,controller.signal);
-    if(!current())return;catalogRows=rows;catalogReady=true;renderCatalog();
+    if(!current())return;catalogRows=rows;catalogReady=true;$("productionRefresh").disabled=false;renderCatalog();
     void loadResearch(s,root,controller,current,canRestore);
     for(const row of catalogRows.filter(r=>r.cover).slice(0,24)){
       if(!current())return;
@@ -666,6 +671,45 @@ async function show(f,play=false,research=null,launchTarget=null){
     if(play&&type==="video"){try{await m.play();}catch{}}
   }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("player").replaceChildren(el("p",kind(f)==="atlas"?"Атлас повреждён или недоступен.":"Не удалось открыть файл: "+(e.message||"ошибка чтения")));}
 }
+function renderProduction(){
+  const target=$("productionRows");target.replaceChildren();if(!productionResult)return;
+  const query=$("productionSearch").value.trim().toLocaleLowerCase(),filter=$("productionFilter").value;
+  const rows=productionResult.rows.filter(r=>r.title.toLocaleLowerCase().includes(query)&&
+    (filter==="new"?r.newer.length>0:filter==="unregistered"?!r.registered:filter==="no-export"?!r.exports.length&&!r.exportIncomplete&&!r.notObserved:true));
+  const link=(label,f)=>{const a=el("a",label);a.href=driveLink(f);a.target="_blank";a.rel="noopener noreferrer";return a;};
+  for(const r of rows){
+    const tr=el("tr"),name=el("td");
+    name.append(r.file?link(r.title,r.file):el("strong",r.title),el("small",r.registered?"В каталоге":"Не внесён в каталог"));
+    const stage=el("td",productionStage(r));if(r.declaredStatus)stage.append(el("small","project.json: "+r.declaredStatus+" (заявлено)"));
+    const current=el("td",r.current.length?r.current.map(v=>v.language.toUpperCase()+" "+v.version+(v.found?"":" (файл не подтверждён)")).join(" · "):"Нет записи");
+    const exports=el("td");
+    for(const f of r.exports.slice(0,3)){
+      const block=el("div");block.append(link(productionHint(f),f),el("small",f.name));
+      if(r.newer.some(n=>n.id===f.id))block.append(el("small",r.registered?"Новее записи каталога":"Не внесён в каталог"));
+      exports.append(block);
+    }
+    if(!r.exports.length)exports.textContent="—";
+    else if(r.exports.length>3)exports.append(el("small","Ещё файлов: "+(r.exports.length-3)));
+    const counts=el("td");for(const [role,label] of [["Research","Исследования"],["Voice","Голос"],["Footage","Видео"],["Graphics","Графика"],["Music","Музыка"],["Project","Монтаж / сценарий"]])counts.append(el("small",label+": "+(r.materials[role]??"—")));
+    tr.append(name,stage,current,exports,counts,el("td","Не проверены"));target.append(tr);
+  }
+  if(!rows.length){const tr=el("tr"),td=el("td","Нет записей по этому фильтру.");td.setAttribute("colspan","6");tr.append(td);target.append(tr);}
+  $("productionNotice").textContent=rows.length+" из "+productionResult.rows.length+" записей. "+(productionResult.truncated||productionResult.issues.length?"Сверка неполная: "+productionResult.issues.length+" предупреждений"+(productionResult.truncated?", достигнут лимит":"")+". ":"")+"Язык и версия файлов — подсказки из имён; количество материалов не означает завершённую стадию.";
+}
+async function loadProduction(){
+  if(!session||!catalogRoot||!catalogReady||productionAbort)return;
+  const s=session,root=catalogRoot,controller=new AbortController();productionAbort=controller;
+  const current=()=>session===s&&catalogRoot===root&&productionAbort===controller&&!controller.signal.aborted;
+  $("productionRefresh").disabled=true;$("productionNotice").textContent="Сверяем папки и метаданные…";$("productionRows").replaceChildren();productionResult=null;
+  try{
+    const result=await scanProduction(s.drive,root,catalogRows,controller.signal,{catalogCandidates,readCatalogPage});
+    if(!current())return;productionResult=result;renderProduction();
+  }catch(e){if(!current())return;if(e.status===401){error(e);return;}$("productionNotice").textContent="Не удалось сверить архив.";}
+  finally{if(current()){productionAbort=null;$("productionRefresh").disabled=false;}}
+}
+$("productionRefresh").addEventListener("click",loadProduction);
+$("productionSearch").addEventListener("input",renderProduction);
+$("productionFilter").addEventListener("change",renderProduction);
 $("catalogSearch").addEventListener("input",renderCatalog);
 $("catalogRefresh").addEventListener("click",()=>{if(catalogRoot)return openLibrary(catalogRoot);});
 $("backCatalog").addEventListener("click",backToCatalog);

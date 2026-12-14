@@ -28,7 +28,7 @@ jobs:
           out="$RUNNER_TEMP/gallery-public"
           mkdir "$out"
           mkdir "$out/recovery"
-          for file in index.html privacy.html style.css app.mjs drive.mjs config.mjs gallery-ui.mjs index-ui.mjs atlas.mjs standalone.mjs document-frame.html startup.mjs; do
+          for file in index.html privacy.html style.css app.mjs drive.mjs config.mjs gallery-ui.mjs catalog-ui.mjs project-ui.mjs production-ui.mjs index-ui.mjs atlas.mjs standalone.mjs document-frame.html startup.mjs; do
             src="docs/$file"
             test -f "$src" && test -s "$src" && test ! -L "$src" || { echo "Invalid file: $src" >&2; exit 1; }
             expected="$(git rev-parse --verify "HEAD:$src")"

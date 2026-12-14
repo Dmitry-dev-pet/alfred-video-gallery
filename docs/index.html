@@ -50,6 +50,13 @@
       </button>
     </template>
     <div class="library-heading"><div><h2>Видеотека</h2><p id="catalogCount" class="muted" aria-live="polite"></p></div><button id="catalogRefresh" type="button" class="quiet" aria-label="Обновить каталог">↻ Обновить</button></div>
+    <details class="production-board">
+      <summary>Производственная доска</summary>
+      <p class="notice">Сверка выбранного архива — только чтение. Ничего не загружается и не публикуется. Версии из каталога и обнаруженные файлы показаны отдельно.</p>
+      <div class="tools"><button id="productionRefresh" type="button" class="quiet" disabled>Сверить архив</button><input id="productionSearch" type="search" placeholder="Поиск проектов…" aria-label="Поиск на доске"><select id="productionFilter" aria-label="Фильтр доски"><option value="all">Все записи</option><option value="new">Новые файлы</option><option value="unregistered">Вне каталога</option><option value="no-export">Без экспорта</option></select></div>
+      <p id="productionNotice" class="notice" role="status" aria-live="polite"></p>
+      <div class="production-scroll"><table class="production-table"><thead><tr><th scope="col">Проект</th><th scope="col">Стадия</th><th scope="col">В каталоге</th><th scope="col">Новые / последние файлы</th><th scope="col">Материалы (элементы папок)</th><th scope="col">Утверждение / права / публикация</th></tr></thead><tbody id="productionRows"></tbody></table></div>
+    </details>
     <div class="catalog-tools"><input id="catalogSearch" type="search" placeholder="Найти ролик…" aria-label="Поиск роликов"><span class="sort-label">Сначала новые</span></div>
     <div id="catalogCards" class="poster-grid"></div><p id="catalogNotice" class="notice" role="status"></p>
   </section>
